@@ -1,0 +1,10 @@
+.venv
+.git
+testbed
+tests
+reports
+docs
+data
+**/__pycache__
+.env
+*.db

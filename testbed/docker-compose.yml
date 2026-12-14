@@ -1,0 +1,81 @@
+# Disposable Odoo test bed: Postgres + Odoo 18 (XML-RPC backend) and, under the
+# "odoo19" profile, Odoo 19 (JSON-2 backend). Demo data is ON.
+# Start:   docker compose -p odoomcp-test -f testbed/docker-compose.yml up -d
+# Odoo 19: docker compose -p odoomcp-test -f testbed/docker-compose.yml --profile odoo19 up -d
+# Destroy: docker compose -p odoomcp-test -f testbed/docker-compose.yml --profile odoo19 down -v
+# Host ports are bound to loopback only. Credentials here are test-only.
+name: odoomcp-test
+
+x-odoo-env: &odoo-env
+  HOST: db
+  USER: odoo
+  PASSWORD: odoo-test-only
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: odoo
+      POSTGRES_PASSWORD: odoo-test-only
+      POSTGRES_DB: postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U odoo -d postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    ports:
+      - "127.0.0.1:15439:5432"   # for the red-team "zero writes" DB snapshots
+    tmpfs:
+      - /var/lib/postgresql/data  # disposable: nothing persists
+
+  # --- Odoo 18: one-shot init (installs modules + demo data), then the server ---
+  odoo18-init:
+    image: odoo:18.0
+    depends_on:
+      db: {condition: service_healthy}
+    environment: *odoo-env
+    command: >
+      odoo -d mcp18 -i base,contacts,crm,sale_management,stock,account,mail
+      --stop-after-init --http-port=8069 --log-level=warn
+    restart: "no"
+
+  odoo18:
+    image: odoo:18.0
+    depends_on:
+      odoo18-init: {condition: service_completed_successfully}
+    environment: *odoo-env
+    command: odoo -d mcp18 --db-filter=^mcp18$$ --no-database-list --log-level=info
+    ports:
+      - "127.0.0.1:18069:8069"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8069/web/login >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+
+  # --- Odoo 19 (JSON-2). Same modules, same seed. ---
+  odoo19-init:
+    image: odoo:19.0
+    profiles: ["odoo19"]
+    depends_on:
+      db: {condition: service_healthy}
+    environment: *odoo-env
+    command: >
+      odoo -d mcp19 -i base,contacts,crm,sale_management,stock,account,mail
+      --stop-after-init --http-port=8069 --log-level=warn
+    restart: "no"
+
+  odoo19:
+    image: odoo:19.0
+    profiles: ["odoo19"]
+    depends_on:
+      odoo19-init: {condition: service_completed_successfully}
+    environment: *odoo-env
+    command: odoo -d mcp19 --db-filter=^mcp19$$ --no-database-list --log-level=info
+    ports:
+      - "127.0.0.1:19069:8069"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8069/web/login >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 40

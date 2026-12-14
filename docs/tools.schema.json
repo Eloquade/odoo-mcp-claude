@@ -1,0 +1,2291 @@
+[
+  {
+    "name": "odoo_whoami",
+    "title": "Who am I in Odoo",
+    "description": "Show the Odoo user this connection acts as, its permission scopes, and whether write approval is enabled.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "title": "odoo_whoamiArguments"
+    },
+    "outputSchema": {
+      "properties": {
+        "login": {
+          "title": "Login",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "odoo_uid": {
+          "title": "Odoo Uid",
+          "type": "integer"
+        },
+        "company_ids": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Company Ids",
+          "type": "array"
+        },
+        "scopes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Scopes",
+          "type": "array"
+        },
+        "auth_kind": {
+          "title": "Auth Kind",
+          "type": "string"
+        },
+        "write_mode": {
+          "description": "elicit: human approval in the client; token_only; off.",
+          "title": "Write Mode",
+          "type": "string"
+        },
+        "backend": {
+          "title": "Backend",
+          "type": "string"
+        },
+        "odoo_series": {
+          "title": "Odoo Series",
+          "type": "string"
+        }
+      },
+      "required": [
+        "login",
+        "name",
+        "odoo_uid",
+        "company_ids",
+        "scopes",
+        "auth_kind",
+        "write_mode",
+        "backend",
+        "odoo_series"
+      ],
+      "title": "WhoAmI",
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Who am I in Odoo",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "find_partners",
+    "title": "Find contacts",
+    "description": "Search Odoo contacts (customers, vendors, people, companies) by name, email or phone, or fetch specific ids. Filters combine with AND. Internal notes are returned only when include_notes is true.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 100,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Case-insensitive match on name, email or phone.",
+          "title": "Query"
+        },
+        "ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 50,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Fetch these contact ids.",
+          "title": "Ids"
+        },
+        "is_company": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Is Company"
+        },
+        "country_code": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z]{2}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ISO 3166 alpha-2, e.g. BE.",
+          "title": "Country Code"
+        },
+        "customers_only": {
+          "default": false,
+          "title": "Customers Only",
+          "type": "boolean"
+        },
+        "include_notes": {
+          "default": false,
+          "description": "Include the internal notes field (free text).",
+          "title": "Include Notes",
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 20,
+          "description": "Maximum rows to return (1-50).",
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Rows to skip, for paging.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        }
+      },
+      "title": "find_partnersArguments"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Page": {
+          "properties": {
+            "total": {
+              "description": "Rows matching the filters.",
+              "title": "Total",
+              "type": "integer"
+            },
+            "returned": {
+              "title": "Returned",
+              "type": "integer"
+            },
+            "offset": {
+              "title": "Offset",
+              "type": "integer"
+            },
+            "next_offset": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pass as `offset` to get the next page; null when done.",
+              "title": "Next Offset"
+            },
+            "omitted_for_size": {
+              "default": 0,
+              "description": "Rows dropped to respect the result size cap (page again to see them).",
+              "title": "Omitted For Size",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "total",
+            "returned",
+            "offset",
+            "next_offset"
+          ],
+          "title": "Page",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "records": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Records",
+          "type": "array"
+        },
+        "page": {
+          "$ref": "#/$defs/Page"
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notice"
+        }
+      },
+      "required": [
+        "model",
+        "records",
+        "page"
+      ],
+      "title": "RecordsResult",
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Find contacts",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "find_sales_orders",
+    "title": "Find sales orders",
+    "description": "Search sales orders and quotations by customer, state, date range, amount or reference. Optionally include order lines.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "partner_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Partner Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 60,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Order reference, e.g. S00012.",
+          "title": "Name"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "enum": [
+                "draft",
+                "sent",
+                "sale",
+                "cancel"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "State"
+        },
+        "date_from": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Date From"
+        },
+        "date_to": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Date To"
+        },
+        "min_total": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Total"
+        },
+        "include_lines": {
+          "default": false,
+          "title": "Include Lines",
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 20,
+          "description": "Maximum rows to return (1-50).",
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Rows to skip, for paging.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        }
+      },
+      "title": "find_sales_ordersArguments"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Page": {
+          "properties": {
+            "total": {
+              "description": "Rows matching the filters.",
+              "title": "Total",
+              "type": "integer"
+            },
+            "returned": {
+              "title": "Returned",
+              "type": "integer"
+            },
+            "offset": {
+              "title": "Offset",
+              "type": "integer"
+            },
+            "next_offset": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pass as `offset` to get the next page; null when done.",
+              "title": "Next Offset"
+            },
+            "omitted_for_size": {
+              "default": 0,
+              "description": "Rows dropped to respect the result size cap (page again to see them).",
+              "title": "Omitted For Size",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "total",
+            "returned",
+            "offset",
+            "next_offset"
+          ],
+          "title": "Page",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "records": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Records",
+          "type": "array"
+        },
+        "page": {
+          "$ref": "#/$defs/Page"
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notice"
+        }
+      },
+      "required": [
+        "model",
+        "records",
+        "page"
+      ],
+      "title": "RecordsResult",
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Find sales orders",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "find_products",
+    "title": "Find products",
+    "description": "Search products by name, internal reference or barcode, with price and on-hand quantity.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 100,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        },
+        "in_stock_only": {
+          "default": false,
+          "title": "In Stock Only",
+          "type": "boolean"
+        },
+        "sellable_only": {
+          "default": true,
+          "title": "Sellable Only",
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 20,
+          "description": "Maximum rows to return (1-50).",
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Rows to skip, for paging.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        }
+      },
+      "title": "find_productsArguments"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Page": {
+          "properties": {
+            "total": {
+              "description": "Rows matching the filters.",
+              "title": "Total",
+              "type": "integer"
+            },
+            "returned": {
+              "title": "Returned",
+              "type": "integer"
+            },
+            "offset": {
+              "title": "Offset",
+              "type": "integer"
+            },
+            "next_offset": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pass as `offset` to get the next page; null when done.",
+              "title": "Next Offset"
+            },
+            "omitted_for_size": {
+              "default": 0,
+              "description": "Rows dropped to respect the result size cap (page again to see them).",
+              "title": "Omitted For Size",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "total",
+            "returned",
+            "offset",
+            "next_offset"
+          ],
+          "title": "Page",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "records": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Records",
+          "type": "array"
+        },
+        "page": {
+          "$ref": "#/$defs/Page"
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notice"
+        }
+      },
+      "required": [
+        "model",
+        "records",
+        "page"
+      ],
+      "title": "RecordsResult",
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Find products",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "find_leads",
+    "title": "Find leads and opportunities",
+    "description": "Search CRM leads and opportunities by text, stage, type, expected revenue or ownership.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 100,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Matches title, company, or email.",
+          "title": "Query"
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "maxLength": 60,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Stage name, e.g. Qualified.",
+          "title": "Stage"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "enum": [
+                "lead",
+                "opportunity"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Type"
+        },
+        "min_expected_revenue": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Expected Revenue"
+        },
+        "mine_only": {
+          "default": false,
+          "description": "Only records assigned to the connected Odoo user.",
+          "title": "Mine Only",
+          "type": "boolean"
+        },
+        "include_description": {
+          "default": false,
+          "title": "Include Description",
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 20,
+          "description": "Maximum rows to return (1-50).",
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Rows to skip, for paging.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        }
+      },
+      "title": "find_leadsArguments"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Page": {
+          "properties": {
+            "total": {
+              "description": "Rows matching the filters.",
+              "title": "Total",
+              "type": "integer"
+            },
+            "returned": {
+              "title": "Returned",
+              "type": "integer"
+            },
+            "offset": {
+              "title": "Offset",
+              "type": "integer"
+            },
+            "next_offset": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pass as `offset` to get the next page; null when done.",
+              "title": "Next Offset"
+            },
+            "omitted_for_size": {
+              "default": 0,
+              "description": "Rows dropped to respect the result size cap (page again to see them).",
+              "title": "Omitted For Size",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "total",
+            "returned",
+            "offset",
+            "next_offset"
+          ],
+          "title": "Page",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "records": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Records",
+          "type": "array"
+        },
+        "page": {
+          "$ref": "#/$defs/Page"
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notice"
+        }
+      },
+      "required": [
+        "model",
+        "records",
+        "page"
+      ],
+      "title": "RecordsResult",
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Find leads and opportunities",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "find_invoices",
+    "title": "Find invoices and bills",
+    "description": "Search customer invoices and vendor bills by partner, kind, state or payment status. Header data only (no journal lines).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "partner_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Partner Id"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "customer_invoice",
+                "vendor_bill",
+                "customer_credit_note",
+                "vendor_credit_note"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kind"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "enum": [
+                "draft",
+                "posted",
+                "cancel"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "State"
+        },
+        "payment_state": {
+          "anyOf": [
+            {
+              "enum": [
+                "not_paid",
+                "partial",
+                "paid",
+                "in_payment",
+                "reversed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Payment State"
+        },
+        "overdue_only": {
+          "default": false,
+          "title": "Overdue Only",
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 20,
+          "description": "Maximum rows to return (1-50).",
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Rows to skip, for paging.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        }
+      },
+      "title": "find_invoicesArguments"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Page": {
+          "properties": {
+            "total": {
+              "description": "Rows matching the filters.",
+              "title": "Total",
+              "type": "integer"
+            },
+            "returned": {
+              "title": "Returned",
+              "type": "integer"
+            },
+            "offset": {
+              "title": "Offset",
+              "type": "integer"
+            },
+            "next_offset": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pass as `offset` to get the next page; null when done.",
+              "title": "Next Offset"
+            },
+            "omitted_for_size": {
+              "default": 0,
+              "description": "Rows dropped to respect the result size cap (page again to see them).",
+              "title": "Omitted For Size",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "total",
+            "returned",
+            "offset",
+            "next_offset"
+          ],
+          "title": "Page",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "records": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Records",
+          "type": "array"
+        },
+        "page": {
+          "$ref": "#/$defs/Page"
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notice"
+        }
+      },
+      "required": [
+        "model",
+        "records",
+        "page"
+      ],
+      "title": "RecordsResult",
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Find invoices and bills",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_record_messages",
+    "title": "Read messages on a record",
+    "description": "Read the e-mails and internal notes logged on a contact, lead or sales order (newest first).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "enum": [
+            "res.partner",
+            "crm.lead",
+            "sale.order"
+          ],
+          "title": "Model",
+          "type": "string"
+        },
+        "res_id": {
+          "minimum": 1,
+          "title": "Res Id",
+          "type": "integer"
+        },
+        "kind": {
+          "default": "all",
+          "enum": [
+            "emails",
+            "notes",
+            "all"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "limit": {
+          "default": 10,
+          "maximum": 20,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Rows to skip, for paging.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "model",
+        "res_id"
+      ],
+      "title": "get_record_messagesArguments"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Page": {
+          "properties": {
+            "total": {
+              "description": "Rows matching the filters.",
+              "title": "Total",
+              "type": "integer"
+            },
+            "returned": {
+              "title": "Returned",
+              "type": "integer"
+            },
+            "offset": {
+              "title": "Offset",
+              "type": "integer"
+            },
+            "next_offset": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pass as `offset` to get the next page; null when done.",
+              "title": "Next Offset"
+            },
+            "omitted_for_size": {
+              "default": 0,
+              "description": "Rows dropped to respect the result size cap (page again to see them).",
+              "title": "Omitted For Size",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "total",
+            "returned",
+            "offset",
+            "next_offset"
+          ],
+          "title": "Page",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "records": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Records",
+          "type": "array"
+        },
+        "page": {
+          "$ref": "#/$defs/Page"
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notice"
+        }
+      },
+      "required": [
+        "model",
+        "records",
+        "page"
+      ],
+      "title": "RecordsResult",
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Read messages on a record",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "sales_summary",
+    "title": "Summarise confirmed sales",
+    "description": "Total confirmed sales order amounts grouped by month, salesperson, customer or state, within an optional date range.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "group_by": {
+          "default": "month",
+          "enum": [
+            "month",
+            "salesperson",
+            "customer",
+            "state"
+          ],
+          "title": "Group By",
+          "type": "string"
+        },
+        "date_from": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Date From"
+        },
+        "date_to": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Date To"
+        },
+        "limit": {
+          "default": 24,
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        }
+      },
+      "title": "sales_summaryArguments"
+    },
+    "outputSchema": {
+      "$defs": {
+        "SummaryRow": {
+          "properties": {
+            "group": {
+              "title": "Group",
+              "type": "string"
+            },
+            "orders": {
+              "title": "Orders",
+              "type": "integer"
+            },
+            "total_amount": {
+              "title": "Total Amount",
+              "type": "number"
+            }
+          },
+          "required": [
+            "group",
+            "orders",
+            "total_amount"
+          ],
+          "title": "SummaryRow",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "group_by": {
+          "title": "Group By",
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/SummaryRow"
+          },
+          "title": "Rows",
+          "type": "array"
+        },
+        "grand_total": {
+          "title": "Grand Total",
+          "type": "number"
+        },
+        "grand_orders": {
+          "title": "Grand Orders",
+          "type": "integer"
+        },
+        "truncated": {
+          "title": "Truncated",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "group_by",
+        "rows",
+        "grand_total",
+        "grand_orders",
+        "truncated"
+      ],
+      "title": "SummaryResult",
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Summarise confirmed sales",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "odoo_query",
+    "title": "Query Odoo records (guarded)",
+    "description": "Read-only search on a fixed set of Odoo models (res.partner, crm.lead, product.product, sale.order, sale.order.line, account.move) using an Odoo domain. Only allowlisted fields, operators and relations are accepted; there are no writes and no method calls.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "enum": [
+            "account.move",
+            "crm.lead",
+            "product.product",
+            "res.partner",
+            "sale.order",
+            "sale.order.line"
+          ],
+          "title": "Model",
+          "type": "string"
+        },
+        "domain": {
+          "default": [],
+          "description": "Odoo domain, e.g. [[\"state\",\"=\",\"sale\"],[\"amount_total\",\">\",1000]].",
+          "items": {},
+          "maxItems": 60,
+          "title": "Domain",
+          "type": "array"
+        },
+        "fields": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 30,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Fields to return (default: a summary set).",
+          "title": "Fields"
+        },
+        "order": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "e.g. \"date_order desc\".",
+          "title": "Order"
+        },
+        "count_only": {
+          "default": false,
+          "title": "Count Only",
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 20,
+          "description": "Maximum rows to return (1-50).",
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Rows to skip, for paging.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "title": "odoo_queryArguments"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Page": {
+          "properties": {
+            "total": {
+              "description": "Rows matching the filters.",
+              "title": "Total",
+              "type": "integer"
+            },
+            "returned": {
+              "title": "Returned",
+              "type": "integer"
+            },
+            "offset": {
+              "title": "Offset",
+              "type": "integer"
+            },
+            "next_offset": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pass as `offset` to get the next page; null when done.",
+              "title": "Next Offset"
+            },
+            "omitted_for_size": {
+              "default": 0,
+              "description": "Rows dropped to respect the result size cap (page again to see them).",
+              "title": "Omitted For Size",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "total",
+            "returned",
+            "offset",
+            "next_offset"
+          ],
+          "title": "Page",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "records": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Records",
+          "type": "array"
+        },
+        "page": {
+          "$ref": "#/$defs/Page"
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notice"
+        }
+      },
+      "required": [
+        "model",
+        "records",
+        "page"
+      ],
+      "title": "RecordsResult",
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Query Odoo records (guarded)",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "propose_change",
+    "title": "Preview a change to Odoo (dry run)",
+    "description": "Dry run. Validate a proposed create/update (contact, opportunity, internal note, quotation, quotation confirmation), check it against your Odoo permissions and return a preview with a change_token. Nothing is written.",
+    "inputSchema": {
+      "type": "object",
+      "$defs": {
+        "LeadCreate": {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "lead.create",
+              "title": "Op",
+              "type": "string"
+            },
+            "name": {
+              "maxLength": 150,
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            },
+            "type": {
+              "default": "opportunity",
+              "enum": [
+                "lead",
+                "opportunity"
+              ],
+              "title": "Type",
+              "type": "string"
+            },
+            "partner_id": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Partner Id"
+            },
+            "email_from": {
+              "anyOf": [
+                {
+                  "maxLength": 254,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Email From"
+            },
+            "phone": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Phone"
+            },
+            "expected_revenue": {
+              "anyOf": [
+                {
+                  "maximum": 1000000000000.0,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Expected Revenue"
+            },
+            "priority": {
+              "default": "0",
+              "enum": [
+                "0",
+                "1",
+                "2",
+                "3"
+              ],
+              "title": "Priority",
+              "type": "string"
+            },
+            "description": {
+              "anyOf": [
+                {
+                  "maxLength": 2000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Plain text.",
+              "title": "Description"
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "title": "LeadCreate",
+          "type": "object"
+        },
+        "LeadUpdate": {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "lead.update",
+              "title": "Op",
+              "type": "string"
+            },
+            "id": {
+              "minimum": 1,
+              "title": "Id",
+              "type": "integer"
+            },
+            "stage": {
+              "anyOf": [
+                {
+                  "maxLength": 60,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Stage name; must match exactly one stage.",
+              "title": "Stage"
+            },
+            "priority": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "0",
+                    "1",
+                    "2",
+                    "3"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Priority"
+            },
+            "expected_revenue": {
+              "anyOf": [
+                {
+                  "maximum": 1000000000000.0,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Expected Revenue"
+            },
+            "date_deadline": {
+              "anyOf": [
+                {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "YYYY-MM-DD",
+              "title": "Date Deadline"
+            },
+            "name": {
+              "anyOf": [
+                {
+                  "maxLength": 150,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Name"
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "title": "LeadUpdate",
+          "type": "object"
+        },
+        "NoteLog": {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "note.log",
+              "title": "Op",
+              "type": "string"
+            },
+            "model": {
+              "enum": [
+                "res.partner",
+                "crm.lead",
+                "sale.order"
+              ],
+              "title": "Model",
+              "type": "string"
+            },
+            "res_id": {
+              "minimum": 1,
+              "title": "Res Id",
+              "type": "integer"
+            },
+            "body": {
+              "description": "Plain text; logged as an internal note (no e-mail is sent).",
+              "maxLength": 2000,
+              "minLength": 1,
+              "title": "Body",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "model",
+            "res_id",
+            "body"
+          ],
+          "title": "NoteLog",
+          "type": "object"
+        },
+        "OrderConfirm": {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "sale_order.confirm",
+              "title": "Op",
+              "type": "string"
+            },
+            "id": {
+              "description": "A draft or sent quotation.",
+              "minimum": 1,
+              "title": "Id",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "title": "OrderConfirm",
+          "type": "object"
+        },
+        "PartnerCreate": {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "partner.create",
+              "title": "Op",
+              "type": "string"
+            },
+            "name": {
+              "maxLength": 120,
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            },
+            "is_company": {
+              "default": false,
+              "title": "Is Company",
+              "type": "boolean"
+            },
+            "email": {
+              "anyOf": [
+                {
+                  "maxLength": 254,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Email"
+            },
+            "phone": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Phone"
+            },
+            "street": {
+              "anyOf": [
+                {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Street"
+            },
+            "city": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "City"
+            },
+            "zip": {
+              "anyOf": [
+                {
+                  "maxLength": 20,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Zip"
+            },
+            "country_code": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z]{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Country Code"
+            },
+            "parent_id": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Company this person works for.",
+              "title": "Parent Id"
+            },
+            "function": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Job title.",
+              "title": "Function"
+            },
+            "website": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Website"
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "title": "PartnerCreate",
+          "type": "object"
+        },
+        "PartnerUpdate": {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "partner.update",
+              "title": "Op",
+              "type": "string"
+            },
+            "id": {
+              "minimum": 1,
+              "title": "Id",
+              "type": "integer"
+            },
+            "name": {
+              "anyOf": [
+                {
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Name"
+            },
+            "email": {
+              "anyOf": [
+                {
+                  "maxLength": 254,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Email"
+            },
+            "phone": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Phone"
+            },
+            "street": {
+              "anyOf": [
+                {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Street"
+            },
+            "city": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "City"
+            },
+            "zip": {
+              "anyOf": [
+                {
+                  "maxLength": 20,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Zip"
+            },
+            "country_code": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z]{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Country Code"
+            },
+            "function": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Function"
+            },
+            "website": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Website"
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "title": "PartnerUpdate",
+          "type": "object"
+        },
+        "QuotationCreate": {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "sale_order.create_quotation",
+              "title": "Op",
+              "type": "string"
+            },
+            "partner_id": {
+              "minimum": 1,
+              "title": "Partner Id",
+              "type": "integer"
+            },
+            "lines": {
+              "items": {
+                "$ref": "#/$defs/QuoteLine"
+              },
+              "maxItems": 30,
+              "minItems": 1,
+              "title": "Lines",
+              "type": "array"
+            },
+            "client_order_ref": {
+              "anyOf": [
+                {
+                  "maxLength": 60,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Customer's reference.",
+              "title": "Client Order Ref"
+            }
+          },
+          "required": [
+            "op",
+            "partner_id",
+            "lines"
+          ],
+          "title": "QuotationCreate",
+          "type": "object"
+        },
+        "QuoteLine": {
+          "additionalProperties": false,
+          "properties": {
+            "product_id": {
+              "minimum": 1,
+              "title": "Product Id",
+              "type": "integer"
+            },
+            "quantity": {
+              "exclusiveMinimum": 0,
+              "maximum": 100000,
+              "title": "Quantity",
+              "type": "number"
+            },
+            "price_unit": {
+              "anyOf": [
+                {
+                  "maximum": 1000000000.0,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Override unit price; omit to use the Odoo price.",
+              "title": "Price Unit"
+            }
+          },
+          "required": [
+            "product_id",
+            "quantity"
+          ],
+          "title": "QuoteLine",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "change": {
+          "discriminator": {
+            "mapping": {
+              "lead.create": "#/$defs/LeadCreate",
+              "lead.update": "#/$defs/LeadUpdate",
+              "note.log": "#/$defs/NoteLog",
+              "partner.create": "#/$defs/PartnerCreate",
+              "partner.update": "#/$defs/PartnerUpdate",
+              "sale_order.confirm": "#/$defs/OrderConfirm",
+              "sale_order.create_quotation": "#/$defs/QuotationCreate"
+            },
+            "propertyName": "op"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/PartnerCreate"
+            },
+            {
+              "$ref": "#/$defs/PartnerUpdate"
+            },
+            {
+              "$ref": "#/$defs/LeadCreate"
+            },
+            {
+              "$ref": "#/$defs/LeadUpdate"
+            },
+            {
+              "$ref": "#/$defs/NoteLog"
+            },
+            {
+              "$ref": "#/$defs/QuotationCreate"
+            },
+            {
+              "$ref": "#/$defs/OrderConfirm"
+            }
+          ],
+          "title": "Change"
+        }
+      },
+      "required": [
+        "change"
+      ],
+      "title": "propose_changeArguments"
+    },
+    "outputSchema": {
+      "$defs": {
+        "DiffLine": {
+          "properties": {
+            "field": {
+              "title": "Field",
+              "type": "string"
+            },
+            "old": {
+              "default": null,
+              "title": "Old"
+            },
+            "new": {
+              "default": null,
+              "title": "New"
+            }
+          },
+          "required": [
+            "field"
+          ],
+          "title": "DiffLine",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "operation": {
+          "title": "Operation",
+          "type": "string"
+        },
+        "target": {
+          "description": "What would be changed, e.g. 'res.partner #42 (Acme)'.",
+          "title": "Target",
+          "type": "string"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "diff": {
+          "items": {
+            "$ref": "#/$defs/DiffLine"
+          },
+          "title": "Diff",
+          "type": "array"
+        },
+        "warnings": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        },
+        "change_token": {
+          "description": "Pass to apply_change. Single use; bound to you; expires.",
+          "title": "Change Token",
+          "type": "string"
+        },
+        "expires_in_s": {
+          "title": "Expires In S",
+          "type": "integer"
+        },
+        "next_step": {
+          "default": "Show the user this preview. To commit, call apply_change with change_token; Odoo will ask the user to approve.",
+          "title": "Next Step",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation",
+        "target",
+        "summary",
+        "diff",
+        "change_token",
+        "expires_in_s"
+      ],
+      "title": "ChangePreview",
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Preview a change to Odoo (dry run)",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "apply_change",
+    "title": "Apply a previewed change to Odoo",
+    "description": "Commit a change previewed by propose_change. The user is asked to approve the exact preview first; without approval nothing is written.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "change_token": {
+          "description": "From propose_change.",
+          "maxLength": 20000,
+          "minLength": 20,
+          "title": "Change Token",
+          "type": "string"
+        }
+      },
+      "required": [
+        "change_token"
+      ],
+      "title": "apply_changeArguments"
+    },
+    "outputSchema": {
+      "properties": {
+        "applied": {
+          "title": "Applied",
+          "type": "boolean"
+        },
+        "outcome": {
+          "title": "Outcome",
+          "type": "string"
+        },
+        "operation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Operation"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
+        },
+        "record_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Record Id"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Message"
+        }
+      },
+      "required": [
+        "applied",
+        "outcome"
+      ],
+      "title": "ApplyResult",
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Apply a previewed change to Odoo",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  }
+]

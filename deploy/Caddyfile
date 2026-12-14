@@ -1,0 +1,31 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$MCP_DOMAIN} {
+	encode zstd gzip
+
+	# Only the paths this server uses are reachable from the internet.
+	@mcp path /mcp /authorize /token /register /revoke /login /healthz /.well-known/*
+	handle @mcp {
+		reverse_proxy odoo-mcp:8080 {
+			flush_interval -1        # never buffer: responses may stream
+			header_up X-Forwarded-Proto {scheme}
+			transport http {
+				response_header_timeout 240s   # Claude's tool-call timeout is 240 s
+			}
+		}
+	}
+	handle {
+		respond 404
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+	request_body {
+		max_size 1MB
+	}
+}

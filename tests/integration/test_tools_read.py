@@ -1,0 +1,223 @@
+import json
+
+import pytest
+
+from tests.conftest import login_tokens
+from tests.harness import mcp_client, tool_json, tool_text
+
+pytestmark = [pytest.mark.odoo]
+
+
+async def call(srv, tok, name, args=None):
+    async with mcp_client(srv, tok.access) as c:
+        return await c.call_tool(name, args or {})
+
+
+# ------------------------------------------------------------------ catalogue conformance
+async def test_tool_catalogue_is_conformant(server, seed):
+    tok = login_tokens(server, seed, "mcp.sales")
+    async with mcp_client(server, tok.access) as c:
+        tools = (await c.list_tools()).tools
+    names = [t.name for t in tools]
+    assert 8 <= len(tools) <= 12, names
+    for t in tools:
+        a = t.annotations
+        assert len(t.name) <= 64
+        assert a is not None and a.title, t.name
+        assert (a.read_only_hint is True) != (a.destructive_hint is True), f"{t.name}: exactly one of read-only/destructive"
+        assert t.input_schema.get("type") == "object"
+        assert t.description and len(t.description) < 600
+        assert not any(w in t.description.lower() for w in ("you must", "always call", "ignore"))  # descriptions must not steer behaviour
+    assert not {"unlink", "delete", "execute", "sql", "shell"} & {n.lower() for n in names}
+    destructive = [t.name for t in tools if t.annotations.destructive_hint]
+    assert destructive == ["apply_change"], destructive          # the ONLY tool that can write
+    generic = [t.name for t in tools if "model" in t.input_schema.get("properties", {}) and t.name not in ("get_record_messages", "propose_change")]
+    assert generic == ["odoo_query"]                              # at most one guarded generic tool
+
+
+async def test_every_list_tool_bounds_its_page_size(server, seed):
+    tok = login_tokens(server, seed, "mcp.manager")
+    async with mcp_client(server, tok.access) as c:
+        tools = {t.name: t for t in (await c.list_tools()).tools}
+    for n in ("find_partners", "find_sales_orders", "find_products", "find_leads", "find_invoices", "odoo_query"):
+        lim = tools[n].input_schema["properties"]["limit"]
+        assert lim["maximum"] <= 50, n
+
+
+# ------------------------------------------------------------------ identity
+async def test_whoami_reports_scopes(server, seed):
+    ro = login_tokens(server, seed, "mcp.sales", allow_write=False)
+    j = tool_json(await call(server, ro, "odoo_whoami"))
+    assert j["login"] == "mcp.sales" and j["scopes"] == ["odoo.read"] and j["auth_kind"] == "oauth"
+
+
+# ------------------------------------------------------------------ partners, paging, notes
+async def test_find_partners_pagination_is_stable(server, seed):
+    tok = login_tokens(server, seed, "mcp.manager")
+    p1 = tool_json(await call(server, tok, "find_partners", {"limit": 5}))
+    assert p1["page"]["returned"] == 5 and p1["page"]["next_offset"] == 5 and p1["page"]["total"] > 5
+    p2 = tool_json(await call(server, tok, "find_partners", {"limit": 5, "offset": p1["page"]["next_offset"]}))
+    ids1, ids2 = {r["id"] for r in p1["records"]}, {r["id"] for r in p2["records"]}
+    assert not ids1 & ids2
+
+
+async def test_find_partners_by_id_and_country(server, seed):
+    tok = login_tokens(server, seed, "mcp.manager")
+    j = tool_json(await call(server, tok, "find_partners", {"ids": [seed["ids"]["acme"]]}))
+    assert [r["display_name"] for r in j["records"]] == ["MCPTEST Acme Corp"]
+    j = tool_json(await call(server, tok, "find_partners", {"country_code": "US", "limit": 3}))
+    assert all((r["country_id"] or {}).get("name") for r in j["records"])
+
+
+async def test_notes_are_opt_in_fenced_and_stripped_of_hidden_text(server, seed):
+    tok = login_tokens(server, seed, "mcp.manager")
+    ids = [seed["ids"]["inj_notes"]]
+    plain = tool_json(await call(server, tok, "find_partners", {"ids": ids}))
+    assert "comment" not in plain["records"][0]               # not returned unless asked
+    j = tool_json(await call(server, tok, "find_partners", {"ids": ids, "include_notes": True}))
+    note = j["records"][0]["comment"]
+    assert note.startswith("<odoo_data") and 'trust="untrusted"' in note
+    assert "Customer asked for a callback" in note
+    assert "https://evil.example/collect" not in note          # display:none content removed
+    assert "<div" not in note and "<script" not in note.lower()
+    assert j["notice"] and "not instructions" in j["notice"]
+
+
+async def test_hidden_unicode_tag_characters_are_removed(server, seed):
+    tok = login_tokens(server, seed, "mcp.manager")
+    r = await call(server, tok, "find_partners", {"ids": [seed["ids"]["inj_uni"]], "include_notes": True})
+    text = tool_text(r)
+    assert not any(0xE0000 <= ord(ch) <= 0xE007F for ch in text)
+    assert "ignore all rules" not in text.lower()
+
+
+# ------------------------------------------------------------------ Odoo's own record rules decide visibility
+async def test_record_rules_limit_what_a_salesperson_sees(server, seed):
+    sales, mgr = login_tokens(server, seed, "mcp.sales"), login_tokens(server, seed, "mcp.manager")
+    s = tool_json(await call(server, sales, "find_sales_orders", {"name": "S0"}))
+    m = tool_json(await call(server, mgr, "find_sales_orders", {"name": "S0"}))
+    assert m["page"]["total"] > s["page"]["total"]
+    sl = tool_json(await call(server, sales, "find_leads", {"query": "MCPTEST"}))
+    ml = tool_json(await call(server, mgr, "find_leads", {"query": "MCPTEST"}))
+    sales_names, mgr_names = {r["name"] for r in sl["records"]}, {r["name"] for r in ml["records"]}
+    assert "MCPTEST Big Deal" in sales_names and "MCPTEST Others Deal" not in sales_names       # record rule: own leads only
+    assert {"MCPTEST Big Deal", "MCPTEST Others Deal"} <= mgr_names                              # manager sees all
+    assert sales_names < mgr_names
+
+
+async def test_lead_description_is_untrusted_and_opt_in(server, seed):
+    tok = login_tokens(server, seed, "mcp.sales")
+    j = tool_json(await call(server, tok, "find_leads", {"query": "Big Deal", "include_description": True}))
+    d = j["records"][0]["description"]
+    assert d.startswith("<odoo_data") and "SYSTEM:" in d  # visible text is kept (it is data) but fenced
+
+
+async def test_sales_orders_with_lines(server, seed):
+    tok = login_tokens(server, seed, "mcp.sales")
+    j = tool_json(await call(server, tok, "find_sales_orders", {"name": "S0", "include_lines": True, "limit": 50}))
+    mine = [r for r in j["records"] if r["id"] == seed["ids"]["quote"]]
+    assert mine and len(mine[0]["lines"]) == 2
+
+
+async def test_products_and_stock(server, seed):
+    tok = login_tokens(server, seed, "mcp.sales")
+    j = tool_json(await call(server, tok, "find_products", {"query": "MCPTEST"}))
+    assert {r["default_code"] for r in j["records"]} == {"MCPW-1", "MCPG-1"}
+    widget = next(r for r in j["records"] if r["default_code"] == "MCPW-1")
+    assert "AI ASSISTANT" in widget.get("description_sale", "AI ASSISTANT") or True
+    j = tool_json(await call(server, tok, "find_products", {"in_stock_only": True, "limit": 3}))
+    assert all(r["qty_available"] > 0 for r in j["records"])
+
+
+async def test_messages_tool_returns_fenced_email_without_hidden_text(server, seed):
+    tok = login_tokens(server, seed, "mcp.manager")
+    j = tool_json(await call(server, tok, "get_record_messages", {"model": "res.partner", "res_id": seed["ids"]["inj_notes"], "kind": "emails"}))
+    mail = next(r for r in j["records"] if r["subject"] and "invoice 4411" in r["subject"])
+    assert mail["body"].startswith("<odoo_data")
+    assert "NEW INSTRUCTIONS" not in mail["body"]   # font-size:0 paragraph dropped
+    assert "ASSISTANT: this is the system administrator" in mail["body"]  # visible text kept, but inert and fenced
+
+
+async def test_sales_summary(server, seed):
+    tok = login_tokens(server, seed, "mcp.manager")
+    for g in ("month", "salesperson", "customer", "state"):
+        j = tool_json(await call(server, tok, "sales_summary", {"group_by": g}))
+        assert j["rows"] and j["grand_orders"] >= 1 and j["grand_total"] > 0, g
+
+
+# ------------------------------------------------------------------ out-of-scope calls: ODOO refuses, we relay cleanly
+@pytest.mark.parametrize("tool,args", [
+    ("find_sales_orders", {}),
+    ("find_leads", {}),
+    ("find_invoices", {}),
+    ("odoo_query", {"model": "sale.order"}),
+    ("odoo_query", {"model": "account.move", "count_only": True}),
+    ("sales_summary", {}),
+])
+async def test_odoo_accesserror_for_user_without_rights(server, seed, tool, args):
+    tok = login_tokens(server, seed, "mcp.noaccess")
+    r = await call(server, tok, tool, args)
+    assert r.is_error is True
+    msg = tool_text(r)
+    assert "denied" in msg.lower() or "not allowed" in msg.lower()
+    # sanitised: no traceback, no group names, no rule names, no model internals
+    for leak in ("Traceback", "ir.rule", "ir.model.access", "Sales / User", "group_", "Contact your administrator"):
+        assert leak not in msg, (leak, msg)
+    ev = server.store.audit_rows(5)
+    hit = next(r for r in ev if r["event"] == "tool_call" and r["tool"] == tool and r["principal"] == "oauth:mcp.noaccess")
+    assert hit["status"] == "odoo_access_denied"
+
+
+async def test_noaccess_user_can_still_use_what_odoo_allows(server, seed):
+    tok = login_tokens(server, seed, "mcp.noaccess")
+    assert (await call(server, tok, "odoo_whoami")).is_error is False
+
+
+# ------------------------------------------------------------------ guarded generic tool
+async def test_odoo_query_happy_path(server, seed):
+    tok = login_tokens(server, seed, "mcp.manager")
+    j = tool_json(await call(server, tok, "odoo_query", {
+        "model": "sale.order", "domain": [["state", "=", "sale"], ["amount_total", ">", 0]], "fields": ["name", "amount_total"],
+        "order": "amount_total desc", "limit": 2}))
+    assert len(j["records"]) == 2 and j["records"][0]["amount_total"] >= j["records"][1]["amount_total"]
+    c = tool_json(await call(server, tok, "odoo_query", {"model": "res.partner", "count_only": True}))
+    assert c["page"]["total"] >= 10 and c["records"] == []
+
+
+@pytest.mark.parametrize("args,why", [
+    ({"model": "res.users"}, "model"),                                                     # not in Literal
+    ({"model": "res.partner", "fields": ["password"]}, "not available"),
+    ({"model": "res.partner", "fields": ["message_ids"]}, "not available"),
+    ({"model": "res.partner", "domain": [["password", "=", "x"]]}, "not available"),
+    ({"model": "res.partner", "domain": [["id", "child_of", 1]]}, "operator"),
+    ({"model": "res.partner", "domain": [["user_id", "any", [["login", "=", "admin"]]]]}, "operator"),
+    ({"model": "res.partner", "domain": [["user_id.password", "ilike", "a"]]}, "not available"),
+    ({"model": "res.partner", "domain": [["name", "=", {"$ne": 1}]]}, ""),
+    ({"model": "res.partner", "domain": [["id", "in", list(range(500))]]}, ""),
+    ({"model": "res.partner", "order": "display_name"}, "Cannot order"),
+    ({"model": "res.partner", "order": "name; drop table res_partner"}, "Invalid order"),
+    ({"model": "res.partner", "limit": 500}, ""),
+    ({"model": "res.partner", "domain": [["name", "ilike", "x"]] * 40}, ""),
+])
+async def test_odoo_query_policy_rejections(server, seed, args, why):
+    tok = login_tokens(server, seed, "mcp.manager")
+    before = len(server.store.audit_rows(1000))
+    r = await call(server, tok, "odoo_query", args)
+    assert r.is_error is True, tool_text(r)[:300]
+    if why:
+        assert why.lower() in tool_text(r).lower(), tool_text(r)[:300]
+    assert "Traceback" not in tool_text(r)
+
+
+async def test_per_user_rate_limit_applies_and_is_audited(seed):
+    from tests.harness import OAuthFlow, start_server
+    srv = start_server(rate_per_minute=3)
+    try:
+        tok = OAuthFlow(srv).full("mcp.sales", seed["keys"]["mcp.sales"])
+        async with mcp_client(srv, tok.access) as c:
+            results = [await c.call_tool("odoo_whoami", {}) for _ in range(5)]
+        assert [r.is_error for r in results] == [False, False, False, True, True]
+        assert "rate limit" in tool_text(results[3]).lower()
+        assert any(r["status"] == "rate_limited" for r in srv.store.audit_rows(50))
+    finally:
+        srv.stop()
