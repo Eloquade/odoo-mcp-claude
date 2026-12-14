@@ -4,10 +4,7 @@ name: odoo-mcp
 
 services:
   odoo-mcp:
-    build:
-      context: ..
-      dockerfile: Dockerfile
-    image: odoo-mcp:local
+    image: ghcr.io/eloquade/odoo-mcp-claude:latest
     restart: unless-stopped
     env_file: [.env]
     ports:
