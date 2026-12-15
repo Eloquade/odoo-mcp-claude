@@ -177,7 +177,7 @@ async def mcp_client(srv_or_url: LiveServer | str, access_token: str | None, *, 
 
 # --------------------------------------------------------------------------- DB snapshots (zero-write assertions)
 TABLES = ["res_partner", "crm_lead", "sale_order", "sale_order_line", "product_template", "product_product", "account_move",
-          "account_move_line", "mail_message", "res_users", "res_users_apikeys", "ir_attachment", "stock_move", "stock_quant"]
+          "account_move_line", "mail_message", "res_users", "res_users_apikeys", "ir_attachment", "stock_move", "stock_quant", "project_task", "project_project"]
 
 
 def db_connect(db: str = DBNAME, port: int = 15439):

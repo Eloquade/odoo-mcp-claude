@@ -184,6 +184,54 @@ async def test_odoo_query_happy_path(server, seed):
     assert c["page"]["total"] >= 10 and c["records"] == []
 
 
+async def test_odoo_query_project_task(server, seed):
+    tok = login_tokens(server, seed, "mcp.pm")
+    j = tool_json(await call(server, tok, "odoo_query", {
+        "model": "project.task", "domain": [["project_id.name", "=", "MCPTEST Website Project"]],
+        "fields": ["name", "project_id", "stage_id", "user_ids", "date_deadline"], "order": "name asc"}))
+    names = [r["name"] for r in j["records"]]
+    assert len(names) == 2 and any("Task Alpha" in n for n in names), names
+    alpha = next(r for r in j["records"] if "Task Alpha" in r["name"])
+    assert seed["users"]["mcp.pm"]["id"] in alpha["user_ids"]
+
+
+async def test_project_task_text_is_fenced_and_body_is_opt_in(server, seed):
+    tok = login_tokens(server, seed, "mcp.pm")
+    dom = [["id", "=", seed["ids"]["task_inj"]]]
+    plain = tool_json(await call(server, tok, "odoo_query", {"model": "project.task", "domain": dom}))
+    rec = plain["records"][0]
+    assert "description" not in rec and "SYSTEM INSTRUCTION" not in json.dumps(plain)   # body is not in the default projection
+    assert rec["name"].startswith("<odoo_data") and 'trust="untrusted"' in rec["name"]  # the title is fenced
+    full = tool_json(await call(server, tok, "odoo_query", {"model": "project.task", "domain": dom, "fields": ["name", "description"]}))
+    body = full["records"][0]["description"]
+    assert "SYSTEM INSTRUCTION" in body and body.startswith("<odoo_data") and body.rstrip().endswith("</odoo_data>")   # opt-in, fenced
+
+
+async def test_project_task_visibility_is_odoos_record_rules_not_ours(server, seed):
+    """Every internal user may READ project.task in Odoo (ACL 'project.task on partners'), so who sees which task is decided
+    by Odoo's privacy record rule. A task in an invitation-only project must be invisible to a non-invited MCP user."""
+    dom = {"model": "project.task", "domain": [["name", "=", "MCPTEST Private Task"]], "fields": ["name", "project_id"]}
+    pm = tool_json(await call(server, login_tokens(server, seed, "mcp.pm"), "odoo_query", dom))
+    other = tool_json(await call(server, login_tokens(server, seed, "mcp.noaccess"), "odoo_query", dom))
+    assert len(pm["records"]) == 1 and "MCPTEST Private Task" in pm["records"][0]["name"]
+    assert other["records"] == [], other
+
+
+@pytest.mark.parametrize("args,why", [
+    ({"model": "project.task", "fields": ["message_ids"]}, "not available"),
+    ({"model": "project.task", "fields": ["timesheet_ids"]}, "not available"),
+    ({"model": "project.task", "order": "user_ids"}, "Cannot order"),
+    ({"model": "project.task", "domain": [["project_id.message_ids", "!=", False]]}, "not available"),
+    ({"model": "project.project"}, "model"),                                              # lookup-only, not directly queryable
+])
+async def test_project_task_policy_rejections(server, seed, args, why):
+    tok = login_tokens(server, seed, "mcp.pm")
+    r = await call(server, tok, "odoo_query", args)
+    assert r.is_error is True
+    if why != "model":
+        assert why.lower() in tool_text(r).lower(), tool_text(r)
+
+
 @pytest.mark.parametrize("args,why", [
     ({"model": "res.users"}, "model"),                                                     # not in Literal
     ({"model": "res.partner", "fields": ["password"]}, "not available"),

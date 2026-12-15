@@ -1258,6 +1258,7 @@
             "account.move",
             "crm.lead",
             "product.product",
+            "project.task",
             "res.partner",
             "sale.order",
             "sale.order.line"

@@ -128,6 +128,10 @@ def fence(source: str, text: str) -> str:
 _SECRET_KEY = re.compile(r"(pass(word)?|secret|token|api[_-]?key|authorization|cookie|credential)", re.I)
 
 
+# one unbroken run of 32+ token characters (hex / base64url / our omk_ prefix): looks like a credential, not a search phrase
+_CREDENTIAL_SHAPED = re.compile(r"^[A-Za-z0-9_\-+/=.]{32,}$")
+
+
 def redact_for_audit(value: object, *, max_str: int = 200, depth: int = 0) -> object:
     """Shrink + mask arbitrary tool arguments for the audit log."""
     if depth > 4:
@@ -138,10 +142,15 @@ def redact_for_audit(value: object, *, max_str: int = 200, depth: int = 0) -> ob
             for k, v in list(value.items())[:40]
         }
     if isinstance(value, (list, tuple)):
+        # a domain leaf ["password", "=", <value>]: the field name is a list element, not a dict key, so mask it here
+        if len(value) == 3 and isinstance(value[0], str) and _SECRET_KEY.search(value[0]):
+            return [value[0][:60], value[1] if isinstance(value[1], str) else "***", "***"]
         items = [redact_for_audit(v, max_str=max_str, depth=depth + 1) for v in list(value)[:25]]
         if len(value) > 25:
             items.append(f"…+{len(value) - 25} more")
         return items
     if isinstance(value, str):
+        if _CREDENTIAL_SHAPED.match(value):
+            return "***"            # an API key / token pasted into a search term must not be persisted
         return value if len(value) <= max_str else value[:max_str] + f"…[{len(value)} chars]"
     return value

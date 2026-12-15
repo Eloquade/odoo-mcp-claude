@@ -174,7 +174,8 @@ async def test_key_revoked_in_odoo_mid_session_kills_the_grant(server, seed):
     async with mcp_client(server, t.access) as c:
         assert "mcp.sales" in tool_text(await c.call_tool("odoo_whoami", {}))
 
-    gid = server.store._one("SELECT id FROM grants WHERE login=? AND revoked=0", ("mcp.sales",))["id"]
+    # this test's own grant = the newest one (earlier tests in the module leave other unrevoked grants for the same login)
+    gid = server.store._one("SELECT id FROM grants WHERE login=? AND revoked=0 ORDER BY created_at DESC", ("mcp.sales",))["id"]
     bogus = seal(Keyring(server.settings.master_key).fernet("grant-key"), b"0" * 40)
     server.store._exec("UPDATE grants SET enc_key=? WHERE id=?", (bogus, gid))
 
@@ -217,9 +218,14 @@ async def test_no_secret_ever_reaches_the_audit_log_or_logger(server, seed, capl
         await c.call_tool("odoo_whoami", {})
         await c.call_tool("find_partners", {"query": "x" * 300, "limit": 2})
         await c.call_tool("odoo_query", {"model": "res.partner", "domain": [["password", "=", good]]})   # secret-looking arg, rejected
-    dump = json.dumps(server.store.audit_rows(500), default=str) + "\n".join(r.getMessage() for r in caplog.records)
-    for secret in (good, typo, t.access, t.refresh):
-        assert secret not in dump, f"secret leaked into audit/log: {secret[:6]}…"
+    # server-side output only: the test's own MCP/HTTP client libraries log what *they* send, which is not the server's doing
+    server_logs = [r for r in caplog.records if not r.name.startswith(("mcp.client", "httpx", "httpcore", "asyncio"))]
+    dump = json.dumps(server.store.audit_rows(500), default=str) + "\n".join(r.getMessage() for r in server_logs)
+    for name, secret in (("odoo key", good), ("typo key", typo), ("access token", t.access), ("refresh token", t.refresh)):
+        if secret in dump:
+            rows = [(r["event"], r["tool"]) for r in server.store.audit_rows(500) if secret in json.dumps(r, default=str)]
+            logs = [f"{r.name}: {r.getMessage()[:200].replace(secret, '<SECRET>')}" for r in server_logs if secret in r.getMessage()]
+            pytest.fail(f"{name} leaked. audit rows: {rows}; log lines: {logs[:5]}")
     # nothing in the database at rest either: the key is only present encrypted, tokens only hashed
     tables = server.store._all("SELECT name FROM sqlite_master WHERE type='table'")
     blob = ""

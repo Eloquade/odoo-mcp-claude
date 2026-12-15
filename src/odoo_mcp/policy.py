@@ -147,6 +147,34 @@ REGISTRY: dict[str, ModelPolicy] = {
         summary_fields=("id", "name", "partner_id", "move_type", "state", "payment_state", "invoice_date_due", "amount_total", "amount_residual"),
         default_order="invoice_date desc",
     ),
+    "project.project": ModelPolicy(
+        model="project.project",
+        label="Project",
+        fields=_fs("id", "display_name", "name", "partner_id", "user_id", "active", "date_start", "date"),
+        relations={"partner_id": "res.partner", "user_id": "res.users"},
+        untrusted_text=_fs("name"),
+        summary_fields=("id", "name", "partner_id", "user_id", "date_start", "date"),
+        default_order="name asc",
+    ),
+    "project.task.type": ModelPolicy(
+        model="project.task.type", label="Task stage", fields=_fs("id", "display_name", "name", "sequence", "fold"),
+        summary_fields=("id", "name", "sequence", "fold"), default_order="sequence asc",
+    ),
+    "project.task": ModelPolicy(
+        model="project.task",
+        label="Project task",
+        fields=_fs(
+            "id", "display_name", "name", "project_id", "stage_id", "user_ids", "partner_id", "parent_id", "priority",
+            "state", "is_closed", "date_deadline", "allocated_hours", "description", "active", "create_date", "write_date",
+        ),
+        relations={"project_id": "project.project", "stage_id": "project.task.type", "partner_id": "res.partner", "parent_id": "project.task"},
+        # Tasks are created from inbound e-mail and by portal users: the title and body are third-party text.
+        untrusted_text=_fs("name"),
+        untrusted_html=_fs("description"),
+        no_sort=_fs("display_name", "user_ids", "is_closed"),  # m2m / non-stored computes (checked against fields_get, 18 and 19)
+        summary_fields=("id", "name", "project_id", "stage_id", "user_ids", "priority", "state", "date_deadline"),
+        default_order="write_date desc",
+    ),
     "mail.message": ModelPolicy(
         model="mail.message",
         label="Chatter message",
@@ -168,7 +196,7 @@ REGISTRY: dict[str, ModelPolicy] = {
 # Models the single generic read tool may query. Deliberately smaller than REGISTRY:
 # mail.message has its own purpose-built tool, and lookup-only models stay internal.
 GENERIC_QUERY_MODELS: frozenset[str] = frozenset(
-    {"res.partner", "crm.lead", "product.product", "sale.order", "sale.order.line", "account.move"}
+    {"res.partner", "crm.lead", "product.product", "sale.order", "sale.order.line", "account.move", "project.task"}
 )
 
 ALLOWED_OPERATORS: frozenset[str] = frozenset(

@@ -35,7 +35,7 @@ services:
       db: {condition: service_healthy}
     environment: *odoo-env
     command: >
-      odoo -d mcp18 -i base,contacts,crm,sale_management,stock,account,mail
+      odoo -d mcp18 -i base,contacts,crm,sale_management,stock,account,mail,project
       --stop-after-init --http-port=8069 --log-level=warn
     restart: "no"
 
@@ -61,7 +61,7 @@ services:
       db: {condition: service_healthy}
     environment: *odoo-env
     command: >
-      odoo -d mcp19 -i base,contacts,crm,sale_management,stock,account,mail
+      odoo -d mcp19 -i base,contacts,crm,sale_management,stock,account,mail,project
       --stop-after-init --http-port=8069 --log-level=warn
     restart: "no"
 

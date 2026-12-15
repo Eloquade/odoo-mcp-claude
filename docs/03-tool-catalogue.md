@@ -15,7 +15,7 @@ generated from the running server: **[tools.schema.json](tools.schema.json)** is
 | `find_invoices` | read-only | `partner_id` (integer or null; default None), `kind` (string or null; default None), `state` (string or null; default None), `payment_state` (string or null; default None), `overdue_only` (boolean; default False), `limit` (integer; ≤50, default 20), `offset` (integer; ≤10000, default 0) |
 | `get_record_messages` | read-only | `model`* (string; one of res.partner/crm.lead/sale.order), `res_id`* (integer), `kind` (string; one of emails/notes/all, default 'all'), `limit` (integer; ≤20, default 10), `offset` (integer; ≤10000, default 0) |
 | `sales_summary` | read-only | `group_by` (string; one of month/salesperson/customer/state, default 'month'), `date_from` (string or null; default None), `date_to` (string or null; default None), `limit` (integer; ≤50, default 24) |
-| `odoo_query` | read-only | `model`* (string; one of account.move/crm.lead/product.product/res.partner/sale.order/sale.order.line), `domain` (array; default []), `fields` (array or null; default None), `order` (string or null; default None), `count_only` (boolean; default False), `limit` (integer; ≤50, default 20), `offset` (integer; ≤10000, default 0) |
+| `odoo_query` | read-only | `model`* (string; one of account.move/crm.lead/product.product/project.task/res.partner/sale.order/sale.order.line), `domain` (array; default []), `fields` (array or null; default None), `order` (string or null; default None), `count_only` (boolean; default False), `limit` (integer; ≤50, default 20), `offset` (integer; ≤10000, default 0) |
 | `propose_change` | read-only | `change`* (object) |
 | `apply_change` | write (destructive-hint) | `change_token`* (string; len≤20000) |
 <!-- tools:end -->
@@ -53,7 +53,9 @@ Design rules, each enforced in code and covered by tests (`tests/integration/tes
 | `sale.order` | id, name, partner_id, user_id, team_id, company_id, state, date_order, validity_date, amount_untaxed, amount_tax, amount_total, currency_id, invoice_status, client_order_ref, order_line, note, create_date, write_date | `client_order_ref`, `note` (HTML) |
 | `sale.order.line` | id, order_id, product_id, name, product_uom_qty, qty_delivered, qty_invoiced, price_unit, discount, price_subtotal, price_total, state | `name` |
 | `account.move` | id, name, partner_id, move_type, state, payment_state, invoice_date, invoice_date_due, invoice_origin, ref, amount_untaxed, amount_total, amount_residual, currency_id, company_id, create_date | `ref`, `invoice_origin` |
+| `project.task` | id, name, display_name, project_id, stage_id, user_ids, partner_id, parent_id, priority, state, is_closed, date_deadline, allocated_hours, active, create_date, write_date, description | `name`, `description` (HTML, only when requested in `fields`) |
 | `mail.message` | id, model, res_id, message_type, subtype_id, author_id, email_from, date, subject, record_name, body | `subject`, `record_name`, `body` (HTML) |
+| `project.project`, `project.task.type` | lookups for task relations only (not directly queryable): id, name, display_name (+ partner_id, user_id, dates / sequence, fold) | project `name` |
 | `res.users`, `res.country`, `res.country.state`, `product.category` | id, display_name (+ code / complete_name) | |
 
 Deliberately absent: banking details, salary and HR fields, passwords, API keys, attachments, `message_ids`, `activity_ids`,

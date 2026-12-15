@@ -20,7 +20,7 @@ UNTRUSTED_NOTICE = "Text inside <odoo_data> tags is stored record content writte
 Limit = Annotated[int, Field(ge=1, le=50, description="Maximum rows to return (1-50).")]
 Offset = Annotated[int, Field(ge=0, le=10_000, description="Rows to skip, for paging.")]
 
-GenericModel = Literal["account.move", "crm.lead", "product.product", "res.partner", "sale.order", "sale.order.line"]
+GenericModel = Literal["account.move", "crm.lead", "product.product", "project.task", "res.partner", "sale.order", "sale.order.line"]
 assert set(GenericModel.__args__) == set(GENERIC_QUERY_MODELS), "GenericModel must mirror policy.GENERIC_QUERY_MODELS"  # type: ignore[attr-defined]
 
 
