@@ -175,6 +175,17 @@ REGISTRY: dict[str, ModelPolicy] = {
         summary_fields=("id", "name", "project_id", "stage_id", "user_ids", "priority", "state", "date_deadline"),
         default_order="write_date desc",
     ),
+    # Not in GENERIC_QUERY_MODELS: account.analytic.line also holds accounting analytic entries, so the only way in is
+    # find_timesheets, which always adds project_id != False. Cost fields (amount) and the analytic account are not exposed.
+    "account.analytic.line": ModelPolicy(
+        model="account.analytic.line",
+        label="Timesheet entry",
+        fields=_fs("id", "display_name", "name", "date", "unit_amount", "project_id", "task_id", "employee_id", "user_id", "create_date", "write_date"),
+        relations={"project_id": "project.project", "task_id": "project.task", "user_id": "res.users"},
+        untrusted_text=_fs("name"),
+        summary_fields=("id", "date", "project_id", "task_id", "employee_id", "unit_amount", "name"),
+        default_order="date desc",
+    ),
     "mail.message": ModelPolicy(
         model="mail.message",
         label="Chatter message",

@@ -41,7 +41,7 @@ Metadata Documents and the `none` auth method. This server uses DCR and advertis
 CIMD is **not implemented**. It is a candidate improvement because it would remove the open `/register` endpoint; the
 mitigations today are the redirect allowlist (a registered client can only ever send a user back to Claude) and a cap of
 500 stored clients (`Settings.max_clients`; the oldest are evicted, because Claude registers a client per fresh connection).
-`/register` itself has no per-IP rate limit: put one on it at the proxy if the host is exposed to the open internet.
+`/register` is limited to 20 registrations per client IP per hour (`ODOO_MCP_REGISTER_PER_HOUR`; excess gets HTTP 429 and an audit row `register_rate_limited`). Behind a proxy the IP is taken from `X-Forwarded-For`, so keep `--trusted-proxies` and the published port restricted to your proxy; a second limit at the proxy is still sensible.
 
 **Scopes.** `odoo.read` and `odoo.write`. DCR clients are registered with both so that Claude's scope request always
 validates; the *real* grant decision is the checkbox on the login page: read is always granted, write only if ticked.

@@ -54,6 +54,7 @@ class Settings:
     odoo_lang: str = "en_US"
     login_attempts_per_login: int = 6  # per 5 minutes
     login_attempts_per_ip: int = 10  # per 5 minutes
+    register_per_hour: int = 20  # dynamic client registrations per client IP per hour (POST /register)
     extra: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -98,4 +99,5 @@ class Settings:
             rate_per_minute=int(_env("RATE_PER_MINUTE", "60")),  # type: ignore[arg-type]
             login_attempts_per_login=int(_env("LOGIN_ATTEMPTS_PER_LOGIN", "6")),  # type: ignore[arg-type]
             login_attempts_per_ip=int(_env("LOGIN_ATTEMPTS_PER_IP", "10")),  # type: ignore[arg-type]
+            register_per_hour=int(_env("REGISTER_PER_HOUR", "20")),  # type: ignore[arg-type]
         )

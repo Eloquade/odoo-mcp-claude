@@ -16,6 +16,7 @@ Why two tools, and why the model alone can never complete a write:
 import json
 import re
 import time
+from datetime import date as date_type
 from typing import Annotated, Any, Literal, Union
 
 from mcp.server.elicitation import AcceptedElicitation, DeclinedElicitation, CancelledElicitation, ElicitationResult
@@ -161,7 +162,7 @@ class LeadUpdate(_Op):
 
 class NoteLog(_Op):
     op: Literal["note.log"]
-    model: Literal["res.partner", "crm.lead", "sale.order"]
+    model: Literal["res.partner", "crm.lead", "sale.order", "project.task"]
     res_id: Annotated[int, Field(ge=1)]
     body: Annotated[str, Field(min_length=1, max_length=2000, description="Plain text; logged as an internal note (no e-mail is sent).")]
 
@@ -169,6 +170,20 @@ class NoteLog(_Op):
     @classmethod
     def _body(cls, v: str) -> str:
         return clean_text(v, 2000)
+
+
+class TimesheetLog(_Op):
+    op: Literal["timesheet.log"]
+    project_id: Annotated[int, Field(ge=1)]
+    task_id: Annotated[int | None, Field(ge=1, description="Optional; must belong to the project.")] = None
+    hours: Annotated[float, Field(gt=0, le=24, description="Hours worked, e.g. 1.5 for ninety minutes.")]
+    date: Annotated[date_type | None, Field(description="Day worked (YYYY-MM-DD). Omit for today.")] = None
+    description: Annotated[str, Field(min_length=1, max_length=500, description="What was done. Plain text.")]
+
+    @field_validator("description")
+    @classmethod
+    def _description(cls, v: str) -> str:
+        return _s(clean_text(v, 500), 500) or ""          # structured text field: no markup
 
 
 class QuoteLine(_Op):
@@ -195,7 +210,7 @@ class OrderConfirm(_Op):
 
 
 Change = Annotated[
-    Union[PartnerCreate, PartnerUpdate, LeadCreate, LeadUpdate, NoteLog, QuotationCreate, OrderConfirm],
+    Union[PartnerCreate, PartnerUpdate, LeadCreate, LeadUpdate, NoteLog, TimesheetLog, QuotationCreate, OrderConfirm],
     Field(discriminator="op"),
 ]
 _ADAPTER = None  # built lazily (TypeAdapter import cost)
@@ -356,6 +371,42 @@ def register_write_tools(mcp: MCPServer, rt: Runtime) -> None:
                          kwargs={"body": ch.body, "message_type": "comment", "subtype_xmlid": "mail.mt_note"},
                          target=f"{ch.model} #{ch.res_id} ({rec['display_name']})", summary="Log an internal note (no e-mail is sent)",
                          diff=[DiffLine(field="internal note", new=ch.body)])
+
+        if isinstance(ch, TimesheetLog):
+            await _require_acl(cc, "account.analytic.line", "create")
+            try:
+                prj = (await b.read("project.project", [ch.project_id], ["id", "display_name", "allow_timesheets"]) or [None])[0]
+            except OdooError:
+                raise ToolError("Timesheets do not appear to be enabled in this Odoo (the Timesheets app is missing).") from None
+            if not prj:
+                raise ToolError(f"Project #{ch.project_id} was not found or you do not have access to it.")
+            if not prj.get("allow_timesheets"):
+                raise ToolError(f"Project '{prj['display_name']}' does not allow timesheets.")
+            vals: dict[str, Any] = {"project_id": ch.project_id, "unit_amount": ch.hours, "name": ch.description}
+            diff = [DiffLine(field="project", new=prj["display_name"])]
+            if ch.task_id:
+                tsk = (await b.read("project.task", [ch.task_id], ["id", "display_name", "project_id"]) or [None])[0]
+                if not tsk:
+                    raise ToolError(f"Task #{ch.task_id} was not found or you do not have access to it.")
+                if not tsk.get("project_id") or tsk["project_id"][0] != ch.project_id:
+                    raise ToolError(f"Task '{tsk['display_name']}' does not belong to project '{prj['display_name']}'.")
+                vals["task_id"] = ch.task_id
+                diff.append(DiffLine(field="task", new=tsk["display_name"]))
+            warn: list[str] = []
+            today = date_type.today()
+            if ch.date:
+                vals["date"] = str(ch.date)
+                if (today - ch.date).days > 31:
+                    warn.append(f"The date {ch.date} is more than a month in the past.")
+                if ch.date > today:
+                    warn.append(f"The date {ch.date} is in the future.")
+            if ch.hours > 12:
+                warn.append(f"{ch.hours:g} hours in one entry is unusually long.")
+            diff += [DiffLine(field="date", new=str(ch.date) if ch.date else "today"), DiffLine(field="hours", new=f"{ch.hours:g}"),
+                     DiffLine(field="description", new=ch.description),
+                     DiffLine(field="employee", new="you (Odoo uses your own employee record)")]
+            return _Plan(kind="create", model="account.analytic.line", values=vals, target=f"new timesheet entry on '{prj['display_name']}'",
+                         summary=f"Log {ch.hours:g} h on '{prj['display_name']}'", diff=diff, warnings=warn)
 
         if isinstance(ch, QuotationCreate):
             await _require_acl(cc, "sale.order", "create")

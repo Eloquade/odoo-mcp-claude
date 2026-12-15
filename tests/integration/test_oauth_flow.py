@@ -145,6 +145,30 @@ def test_refresh_cannot_widen_scope(server, seed):
     assert r.status_code == 400
 
 
+def test_client_registration_is_rate_limited_per_ip(seed, caplog):
+    from tests.harness import start_server
+    srv = start_server(register_per_hour=3)
+    try:
+        f = OAuthFlow(srv)
+        codes = [f.register().status_code for _ in range(5)]
+        assert codes[:3] == [201, 201, 201] or codes[:3] == [200, 200, 200], codes
+        assert codes[3:] == [429, 429], codes
+        assert any(r["event"] == "register_rate_limited" for r in srv.store.audit_rows(20))
+    finally:
+        srv.stop()
+
+
+def test_token_only_mode_warns_loudly(caplog):
+    import logging
+    from tests.harness import start_server
+    caplog.set_level(logging.WARNING, logger="odoo_mcp")
+    srv = start_server(write_mode="token_only")
+    try:
+        assert any("token_only" in r.getMessage() and "WITHOUT a human approval" in r.getMessage() for r in caplog.records)
+    finally:
+        srv.stop()
+
+
 def test_login_is_rate_limited(seed):
     from tests.harness import start_server
     srv = start_server(login_attempts_per_login=3, login_attempts_per_ip=50)

@@ -69,6 +69,7 @@ class LiveServer:
 def start_server(*, odoo_port: int = ODOO_PORT, db: str = DBNAME, backend: str = BACKEND, write_mode: str = "elicit", **over: Any) -> LiveServer:
     port = free_port()
     data = Path(tempfile.mkdtemp(prefix="odoomcp-test-"))
+    over = {"register_per_hour": 100_000, **over}   # one test IP registers many clients; the limit has its own test
     settings = Settings(
         odoo_url=f"http://127.0.0.1:{odoo_port}", odoo_db=db, odoo_backend=backend, public_url=f"http://127.0.0.1:{port}",
         master_key="testbed-master-key-testbed-master-key-0000", data_dir=data, write_mode=write_mode, **over,
@@ -177,7 +178,7 @@ async def mcp_client(srv_or_url: LiveServer | str, access_token: str | None, *, 
 
 # --------------------------------------------------------------------------- DB snapshots (zero-write assertions)
 TABLES = ["res_partner", "crm_lead", "sale_order", "sale_order_line", "product_template", "product_product", "account_move",
-          "account_move_line", "mail_message", "res_users", "res_users_apikeys", "ir_attachment", "stock_move", "stock_quant", "project_task", "project_project"]
+          "account_move_line", "mail_message", "res_users", "res_users_apikeys", "ir_attachment", "stock_move", "stock_quant", "project_task", "project_project", "account_analytic_line", "hr_employee"]
 
 
 def db_connect(db: str = DBNAME, port: int = 15439):

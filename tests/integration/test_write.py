@@ -181,6 +181,80 @@ async def test_internal_note_is_plain_escaped_and_sends_no_mail(server, seed):
     assert sql_value("SELECT count(*) FROM mail_mail") == mails_before
 
 
+async def test_timesheet_log_creates_an_entry_for_the_callers_own_employee(server, seed):
+    tok = login_tokens(server, seed, "mcp.pm")
+    before = sql_value("SELECT count(*) FROM account_analytic_line")
+    j = tool_json(await propose(server, tok, {"op": "timesheet.log", "project_id": seed["ids"]["project"], "task_id": seed["ids"]["task_a"],
+                                               "hours": 1.5, "description": "Wrote <b>copy</b> for the homepage"}))
+    assert sql_value("SELECT count(*) FROM account_analytic_line") == before         # preview writes nothing
+    assert any(d["field"] == "hours" and d["new"] == "1.5" for d in j["diff"])
+    r = tool_json(await apply(server, tok, j["change_token"], elicit=approve()))
+    assert r["applied"] is True and r["record_id"]
+    from tests.harness import db_connect
+    with db_connect() as cn, cn.cursor() as cur:
+        cur.execute("SELECT l.unit_amount, l.project_id, l.task_id, l.name, l.user_id, e.user_id FROM account_analytic_line l "
+                    "LEFT JOIN hr_employee e ON e.id=l.employee_id WHERE l.id=%s", (r["record_id"],))
+        hours, pid, tid, name, uid, emp_user = cur.fetchone()
+    assert hours == 1.5 and pid == seed["ids"]["project"] and tid == seed["ids"]["task_a"]
+    assert "<b>" not in name and "copy" in name
+    assert uid == seed["users"]["mcp.pm"]["id"] and emp_user == uid                  # bound to the caller, not to anyone else
+
+
+@pytest.mark.parametrize("change,why", [
+    ({"op": "timesheet.log", "project_id": 1, "hours": 0, "description": "x"}, "validation"),
+    ({"op": "timesheet.log", "project_id": 1, "hours": 25, "description": "x"}, "validation"),
+    ({"op": "timesheet.log", "project_id": 1, "hours": 1, "description": ""}, "validation"),
+    ({"op": "timesheet.log", "project_id": 1, "hours": 1, "description": "x", "employee_id": 3}, "validation"),     # cannot log for someone else
+    ({"op": "timesheet.log", "project_id": 999999, "hours": 1, "description": "x"}, "not found"),
+])
+async def test_timesheet_log_rejections_write_nothing(server, seed, change, why):
+    tok = login_tokens(server, seed, "mcp.pm")
+    before = snapshot()
+    r = await propose(server, tok, change)
+    assert r.is_error is True and "Traceback" not in tool_text(r)
+    if why == "not found":
+        assert "not found" in tool_text(r).lower()
+    assert before == snapshot()
+
+
+async def test_timesheet_task_must_belong_to_the_project(server, seed):
+    tok = login_tokens(server, seed, "mcp.pm")
+    before = snapshot()
+    r = await propose(server, tok, {"op": "timesheet.log", "project_id": seed["ids"]["project"], "task_id": seed["ids"]["task_priv"], "hours": 1, "description": "x"})
+    assert r.is_error is True and "does not belong" in tool_text(r)
+    assert before == snapshot()
+
+
+async def test_timesheet_log_refused_for_a_user_without_timesheet_rights(server, seed):
+    tok = login_tokens(server, seed, "mcp.noaccess")
+    before = snapshot()
+    r = await propose(server, tok, {"op": "timesheet.log", "project_id": seed["ids"]["project"], "hours": 1, "description": "x"})
+    assert r.is_error is True and "not allowed" in tool_text(r).lower()
+    assert before == snapshot()
+
+
+async def test_internal_note_on_a_task(server, seed):
+    tok = login_tokens(server, seed, "mcp.pm")
+    mails_before = sql_value("SELECT count(*) FROM mail_mail")
+    j = tool_json(await propose(server, tok, {"op": "note.log", "model": "project.task", "res_id": seed["ids"]["task_a"], "body": "Copy drafted <i>ok</i>"}))
+    assert tool_json(await apply(server, tok, j["change_token"], elicit=approve()))["applied"] is True
+    from tests.harness import db_connect
+    with db_connect() as cn, cn.cursor() as cur:
+        cur.execute("SELECT m.body, m.message_type, st.name->>'en_US' FROM mail_message m JOIN mail_message_subtype st ON st.id=m.subtype_id "
+                    "WHERE m.model='project.task' AND m.res_id=%s ORDER BY m.id DESC LIMIT 1", (seed["ids"]["task_a"],))
+        body, mtype, sub = cur.fetchone()
+    assert mtype == "comment" and sub == "Note" and "<i>" not in body and "ok" in body
+    assert sql_value("SELECT count(*) FROM mail_mail") == mails_before            # an internal note, never an e-mail
+
+
+async def test_note_on_a_task_the_user_cannot_see_is_refused_before_any_write(server, seed):
+    tok = login_tokens(server, seed, "mcp.noaccess")
+    before = snapshot()
+    r = await propose(server, tok, {"op": "note.log", "model": "project.task", "res_id": seed["ids"]["task_priv"], "body": "hello"})
+    assert r.is_error is True and "Traceback" not in tool_text(r)
+    assert before == snapshot()
+
+
 async def test_quotation_create_then_confirm(server, seed):
     tok = login_tokens(server, seed, "mcp.sales")
     j = tool_json(await propose(server, tok, {"op": "sale_order.create_quotation", "partner_id": seed["ids"]["acme"],

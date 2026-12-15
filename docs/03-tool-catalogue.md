@@ -13,8 +13,9 @@ generated from the running server: **[tools.schema.json](tools.schema.json)** is
 | `find_products` | read-only | `query` (string or null; default None), `in_stock_only` (boolean; default False), `sellable_only` (boolean; default True), `limit` (integer; ≤50, default 20), `offset` (integer; ≤10000, default 0) |
 | `find_leads` | read-only | `query` (string or null; default None), `stage` (string or null; default None), `type` (string or null; default None), `min_expected_revenue` (number or null; default None), `mine_only` (boolean; default False), `include_description` (boolean; default False), `limit` (integer; ≤50, default 20), `offset` (integer; ≤10000, default 0) |
 | `find_invoices` | read-only | `partner_id` (integer or null; default None), `kind` (string or null; default None), `state` (string or null; default None), `payment_state` (string or null; default None), `overdue_only` (boolean; default False), `limit` (integer; ≤50, default 20), `offset` (integer; ≤10000, default 0) |
-| `get_record_messages` | read-only | `model`* (string; one of res.partner/crm.lead/sale.order), `res_id`* (integer), `kind` (string; one of emails/notes/all, default 'all'), `limit` (integer; ≤20, default 10), `offset` (integer; ≤10000, default 0) |
+| `get_record_messages` | read-only | `model`* (string; one of res.partner/crm.lead/sale.order/project.task), `res_id`* (integer), `kind` (string; one of emails/notes/all, default 'all'), `limit` (integer; ≤20, default 10), `offset` (integer; ≤10000, default 0) |
 | `sales_summary` | read-only | `group_by` (string; one of month/salesperson/customer/state, default 'month'), `date_from` (string or null; default None), `date_to` (string or null; default None), `limit` (integer; ≤50, default 24) |
+| `find_timesheets` | read-only | `project_id` (integer or null; default None), `task_id` (integer or null; default None), `mine_only` (boolean; default False), `date_from` (string or null; default None), `date_to` (string or null; default None), `limit` (integer; ≤50, default 20), `offset` (integer; ≤10000, default 0) |
 | `odoo_query` | read-only | `model`* (string; one of account.move/crm.lead/product.product/project.task/res.partner/sale.order/sale.order.line), `domain` (array; default []), `fields` (array or null; default None), `order` (string or null; default None), `count_only` (boolean; default False), `limit` (integer; ≤50, default 20), `offset` (integer; ≤10000, default 0) |
 | `propose_change` | read-only | `change`* (object) |
 | `apply_change` | write (destructive-hint) | `change_token`* (string; len≤20000) |
@@ -54,6 +55,7 @@ Design rules, each enforced in code and covered by tests (`tests/integration/tes
 | `sale.order.line` | id, order_id, product_id, name, product_uom_qty, qty_delivered, qty_invoiced, price_unit, discount, price_subtotal, price_total, state | `name` |
 | `account.move` | id, name, partner_id, move_type, state, payment_state, invoice_date, invoice_date_due, invoice_origin, ref, amount_untaxed, amount_total, amount_residual, currency_id, company_id, create_date | `ref`, `invoice_origin` |
 | `project.task` | id, name, display_name, project_id, stage_id, user_ids, partner_id, parent_id, priority, state, is_closed, date_deadline, allocated_hours, active, create_date, write_date, description | `name`, `description` (HTML, only when requested in `fields`) |
+| `account.analytic.line` (timesheets) | id, name, display_name, date, unit_amount, project_id, task_id, employee_id, user_id, create_date, write_date. Cost (`amount`) and the analytic account are never returned. Only reachable through `find_timesheets`, which always adds `project_id != false` so accounting analytic entries are excluded | `name` |
 | `mail.message` | id, model, res_id, message_type, subtype_id, author_id, email_from, date, subject, record_name, body | `subject`, `record_name`, `body` (HTML) |
 | `project.project`, `project.task.type` | lookups for task relations only (not directly queryable): id, name, display_name (+ partner_id, user_id, dates / sequence, fold) | project `name` |
 | `res.users`, `res.country`, `res.country.state`, `product.category` | id, display_name (+ code / complete_name) | |
@@ -88,7 +90,8 @@ boxed in:
 | `partner.create` | New contact | `create` |
 | `partner.update` | Change allowlisted contact fields (null = no change, empty string = clear it, and the preview says "CLEARS") | `write` |
 | `lead.create` / `lead.update` | New or changed lead / opportunity | `create` / `write` |
-| `note.log` | Internal note on a partner, lead or sale order (never an e-mail) | `message_post` with `message_type=comment`, internal subtype |
+| `note.log` | Internal note on a partner, lead, sale order or project task (never an e-mail) | `message_post` with `message_type=comment`, internal subtype |
+| `timesheet.log` | One timesheet entry (project, optional task, hours ≤ 24, date, description) for the caller's own employee record; Odoo picks the employee, it cannot be set | `create` |
 | `sale_order.create_quotation` | Draft quotation with lines | `create` |
 | `sale_order.confirm` | Confirm a draft quotation | `action_confirm` |
 

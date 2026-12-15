@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -116,6 +117,30 @@ class _AuthEdge:
         await self.app(scope, receive, audited_send)
 
 
+class _RegisterLimit:
+    """POST /register (dynamic client registration) is open to the internet by design, so cap it per client IP.
+
+    Without this anyone could fill the client table (``max_clients``) with junk and lock real clients out.
+    """
+
+    def __init__(self, app: ASGIApp, store: AsyncStore, per_hour: int) -> None:
+        self.app, self.store = app, store
+        self.limit = SlidingWindowLimiter(per_hour, 3600.0)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["method"] == "POST" and scope["path"].rstrip("/") == "/register":
+            ip = (scope.get("client") or ("?", 0))[0]
+            if not self.limit.allow(ip):
+                await self.store.audit("register_rate_limited", status="429", detail={"ip": ip})
+                body = b'{"error":"too_many_requests","error_description":"Too many client registrations from this address. Try again later."}'
+                await send({"type": "http.response.start", "status": 429, "headers": [
+                    (b"content-type", b"application/json"), (b"retry-after", b"3600"),
+                    (b"content-length", str(len(body)).encode()), (b"cache-control", b"no-store")]})
+                await send({"type": "http.response.body", "body": body})
+                return
+        await self.app(scope, receive, send)
+
+
 class _EndpointGuard:
     """2026-07-28: the MCP endpoint is POST-only. GET/DELETE answer 405 immediately.
 
@@ -137,6 +162,11 @@ class _EndpointGuard:
 
 
 def build_app(settings: Settings, *, factory: BackendFactory | None = None) -> tuple[Starlette, Runtime]:
+    if settings.write_mode == "token_only":
+        logging.getLogger("odoo_mcp").warning(
+            "WRITE_MODE=token_only: writes are applied WITHOUT a human approval prompt. This mode is for automated tests only; "
+            "do not use it in production (set ODOO_MCP_WRITE_MODE=elicit)."
+        )
     keyring = Keyring(settings.master_key)
     store = AsyncStore(Store(Path(settings.data_dir) / "state.db"))
     provider = OdooOAuthProvider(settings, keyring, store)
@@ -195,4 +225,5 @@ def build_app(settings: Settings, *, factory: BackendFactory | None = None) -> t
     app.add_middleware(_MetadataPatch, settings=settings)
     app.add_middleware(_EndpointGuard, path="/mcp")
     app.add_middleware(_AuthEdge, path="/mcp", store=store)
+    app.add_middleware(_RegisterLimit, store=store, per_hour=settings.register_per_hour)
     return app, rt

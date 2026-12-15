@@ -87,7 +87,7 @@ def test_tools_list_has_cache_hints_and_annotations(server, seed):
     tok = login_tokens(server, seed, "mcp.sales")
     r = post(server, rpc("tools/list"), modern_headers("tools/list"), token=tok.access)
     res = r.json()["result"]
-    assert "ttlMs" in res and len(res["tools"]) == 11
+    assert "ttlMs" in res and len(res["tools"]) == 12
     assert all("annotations" in t for t in res["tools"])
 
 

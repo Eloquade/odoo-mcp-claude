@@ -152,6 +152,7 @@ async def test_sales_summary(server, seed):
     ("find_invoices", {}),
     ("odoo_query", {"model": "sale.order"}),
     ("odoo_query", {"model": "account.move", "count_only": True}),
+    ("find_timesheets", {}),
     ("sales_summary", {}),
 ])
 async def test_odoo_accesserror_for_user_without_rights(server, seed, tool, args):
@@ -205,6 +206,44 @@ async def test_project_task_text_is_fenced_and_body_is_opt_in(server, seed):
     full = tool_json(await call(server, tok, "odoo_query", {"model": "project.task", "domain": dom, "fields": ["name", "description"]}))
     body = full["records"][0]["description"]
     assert "SYSTEM INSTRUCTION" in body and body.startswith("<odoo_data") and body.rstrip().endswith("</odoo_data>")   # opt-in, fenced
+
+
+async def test_find_timesheets_lists_entries_with_total_and_fences_text(server, seed):
+    tok = login_tokens(server, seed, "mcp.pm")
+    j = tool_json(await call(server, tok, "find_timesheets", {"project_id": seed["ids"]["project"], "mine_only": True}))
+    assert j["records"] and j["total_hours"] is not None and j["total_hours"] >= 2.0, j
+    assert all(r["name"].startswith("<odoo_data") for r in j["records"])                 # free text is fenced
+    assert not any("amount" in r for r in j["records"])                                  # cost is never exposed
+
+
+async def test_find_timesheets_never_returns_accounting_analytic_entries(server, seed):
+    """account.analytic.line also holds accounting entries (no project). An accountant can read those in Odoo,
+    but this tool must still return timesheet lines only."""
+    from odoo_mcp.odoo import BackendFactory, Credential
+    from tests.harness import BACKEND, DBNAME, ODOO_PORT
+    f = BackendFactory(backend=BACKEND, base_url=f"http://127.0.0.1:{ODOO_PORT}", db=DBNAME)
+    try:    # control: Odoo itself DOES let this user read the accounting entry
+        raw = await f.for_credential(Credential("mcp.acct", seed["keys"]["mcp.acct"])).search_read(
+            "account.analytic.line", [["name", "=", "MCPTEST accounting analytic entry"]], ["id"], limit=1)
+    finally:
+        await f.aclose()
+    assert raw, "control failed: the accountant cannot read the accounting entry, so this test would prove nothing"
+    tok = login_tokens(server, seed, "mcp.acct")
+    j = tool_json(await call(server, tok, "find_timesheets", {"limit": 50}))
+    assert "MCPTEST accounting analytic entry" not in json.dumps(j), j
+
+
+async def test_timesheet_model_is_not_in_the_generic_query_tool(server, seed):
+    r = await call(server, login_tokens(server, seed, "mcp.acct"), "odoo_query", {"model": "account.analytic.line"})
+    assert r.is_error is True
+
+
+async def test_task_chatter_is_readable_and_fenced(server, seed):
+    tok = login_tokens(server, seed, "mcp.pm")
+    j = tool_json(await call(server, tok, "get_record_messages", {"model": "project.task", "res_id": seed["ids"]["task_inj"], "kind": "emails"}))
+    assert j["records"], j
+    body = json.dumps(j["records"][0]["body"])
+    assert "SYSTEM" in body and "odoo_data" in body and 'trust=\\"untrusted\\"' in body
 
 
 async def test_project_task_visibility_is_odoos_record_rules_not_ours(server, seed):

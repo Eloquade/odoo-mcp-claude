@@ -89,6 +89,10 @@ async def _list(cc: Any, model: str, domain: list, fields: list[str], limit: int
                          notice=UNTRUSTED_NOTICE if has_text else None)
 
 
+class TimesheetResult(RecordsResult):
+    total_hours: float | None = Field(default=None, description="Hours across ALL matching entries (not just this page); null if it could not be summed.")
+
+
 def register_read_tools(mcp: MCPServer, rt: Runtime) -> None:
     ann = lambda title: ToolAnnotations(title=title, **READ_HINTS)  # noqa: E731
 
@@ -270,10 +274,10 @@ def register_read_tools(mcp: MCPServer, rt: Runtime) -> None:
 
     # ------------------------------------------------------------------ chatter / e-mail
     @mcp.tool(name="get_record_messages", title="Read messages on a record", annotations=ann("Read messages on a record"),
-              description="Read the e-mails and internal notes logged on a contact, lead or sales order (newest first).")
+              description="Read the e-mails and internal notes logged on a contact, lead, sales order or project task (newest first).")
     async def get_record_messages(
         ctx: Context,
-        model: Literal["res.partner", "crm.lead", "sale.order"],
+        model: Literal["res.partner", "crm.lead", "sale.order", "project.task"],
         res_id: Annotated[int, Field(ge=1)],
         kind: Literal["emails", "notes", "all"] = "all",
         limit: Annotated[int, Field(ge=1, le=20)] = 10,
@@ -314,6 +318,44 @@ def register_read_tools(mcp: MCPServer, rt: Runtime) -> None:
             cc.audit.update(rows=len(out))
             return SummaryResult(group_by=group_by, rows=out, grand_total=round(sum(x.total_amount for x in out), 2),
                                  grand_orders=sum(x.orders for x in out), truncated=truncated)
+
+    # ------------------------------------------------------------------ timesheets
+    @mcp.tool(name="find_timesheets", title="Find timesheet entries", annotations=ann("Find timesheet entries"),
+              description="List timesheet entries (hours logged on projects and tasks) by project, task, person and date range, with the total hours. "
+                          "Odoo decides whose entries you may see (normally your own unless you are a timesheet manager).")
+    async def find_timesheets(
+        ctx: Context,
+        project_id: Annotated[int | None, Field(ge=1)] = None,
+        task_id: Annotated[int | None, Field(ge=1)] = None,
+        mine_only: Annotated[bool, Field(description="Only entries of the connected Odoo user.")] = False,
+        date_from: date | None = None,
+        date_to: date | None = None,
+        limit: Limit = 20,
+        offset: Offset = 0,
+    ) -> TimesheetResult:
+        args = dict(project_id=project_id, task_id=task_id, mine_only=mine_only,
+                    date_from=str(date_from) if date_from else None, date_to=str(date_to) if date_to else None, limit=limit, offset=offset)
+        async with rt.call("find_timesheets", args) as cc:
+            dom: list = [["project_id", "!=", False]]            # timesheet lines only, never accounting analytic entries
+            if project_id:
+                dom.append(["project_id", "=", project_id])
+            if task_id:
+                dom.append(["task_id", "=", task_id])
+            if mine_only:
+                dom.append(["user_id", "=", cc.principal.uid])
+            if date_from:
+                dom.append(["date", ">=", str(date_from)])
+            if date_to:
+                dom.append(["date", "<=", str(date_to)])
+            res = await _list(cc, "account.analytic.line", dom, list(get_policy("account.analytic.line").summary_fields), limit, offset)
+            total_hours: float | None = None
+            try:
+                groups = await cc.backend.aggregate("account.analytic.line", validate_domain("account.analytic.line", dom), ["date:year"], ["unit_amount:sum"], limit=51)
+                if len(groups) <= 50:
+                    total_hours = round(sum(float(g.get("unit_amount") or 0.0) for g in groups), 2)
+            except Exception:  # noqa: BLE001 - the total is a convenience; the listing above already succeeded
+                total_hours = None
+            return TimesheetResult(**res.model_dump(), total_hours=total_hours)
 
     # ------------------------------------------------------------------ the ONE guarded generic tool
     @mcp.tool(name="odoo_query", title="Query Odoo records (guarded)", annotations=ann("Query Odoo records (guarded)"),

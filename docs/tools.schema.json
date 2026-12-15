@@ -982,7 +982,7 @@
   {
     "name": "get_record_messages",
     "title": "Read messages on a record",
-    "description": "Read the e-mails and internal notes logged on a contact, lead or sales order (newest first).",
+    "description": "Read the e-mails and internal notes logged on a contact, lead, sales order or project task (newest first).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -990,7 +990,8 @@
           "enum": [
             "res.partner",
             "crm.lead",
-            "sale.order"
+            "sale.order",
+            "project.task"
           ],
           "title": "Model",
           "type": "string"
@@ -1240,6 +1241,194 @@
     },
     "annotations": {
       "title": "Summarise confirmed sales",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "find_timesheets",
+    "title": "Find timesheet entries",
+    "description": "List timesheet entries (hours logged on projects and tasks) by project, task, person and date range, with the total hours. Odoo decides whose entries you may see (normally your own unless you are a timesheet manager).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Id"
+        },
+        "task_id": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Task Id"
+        },
+        "mine_only": {
+          "default": false,
+          "description": "Only entries of the connected Odoo user.",
+          "title": "Mine Only",
+          "type": "boolean"
+        },
+        "date_from": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Date From"
+        },
+        "date_to": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Date To"
+        },
+        "limit": {
+          "default": 20,
+          "description": "Maximum rows to return (1-50).",
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Rows to skip, for paging.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        }
+      },
+      "title": "find_timesheetsArguments"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Page": {
+          "properties": {
+            "total": {
+              "description": "Rows matching the filters.",
+              "title": "Total",
+              "type": "integer"
+            },
+            "returned": {
+              "title": "Returned",
+              "type": "integer"
+            },
+            "offset": {
+              "title": "Offset",
+              "type": "integer"
+            },
+            "next_offset": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pass as `offset` to get the next page; null when done.",
+              "title": "Next Offset"
+            },
+            "omitted_for_size": {
+              "default": 0,
+              "description": "Rows dropped to respect the result size cap (page again to see them).",
+              "title": "Omitted For Size",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "total",
+            "returned",
+            "offset",
+            "next_offset"
+          ],
+          "title": "Page",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "records": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Records",
+          "type": "array"
+        },
+        "page": {
+          "$ref": "#/$defs/Page"
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notice"
+        },
+        "total_hours": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Hours across ALL matching entries (not just this page); null if it could not be summed.",
+          "title": "Total Hours"
+        }
+      },
+      "required": [
+        "model",
+        "records",
+        "page"
+      ],
+      "title": "TimesheetResult",
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Find timesheet entries",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -1646,7 +1835,8 @@
               "enum": [
                 "res.partner",
                 "crm.lead",
-                "sale.order"
+                "sale.order",
+                "project.task"
               ],
               "title": "Model",
               "type": "string"
@@ -2061,6 +2251,71 @@
           ],
           "title": "QuoteLine",
           "type": "object"
+        },
+        "TimesheetLog": {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "timesheet.log",
+              "title": "Op",
+              "type": "string"
+            },
+            "project_id": {
+              "minimum": 1,
+              "title": "Project Id",
+              "type": "integer"
+            },
+            "task_id": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Optional; must belong to the project.",
+              "title": "Task Id"
+            },
+            "hours": {
+              "description": "Hours worked, e.g. 1.5 for ninety minutes.",
+              "exclusiveMinimum": 0,
+              "maximum": 24,
+              "title": "Hours",
+              "type": "number"
+            },
+            "date": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Day worked (YYYY-MM-DD). Omit for today.",
+              "title": "Date"
+            },
+            "description": {
+              "description": "What was done. Plain text.",
+              "maxLength": 500,
+              "minLength": 1,
+              "title": "Description",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "project_id",
+            "hours",
+            "description"
+          ],
+          "title": "TimesheetLog",
+          "type": "object"
         }
       },
       "properties": {
@@ -2073,7 +2328,8 @@
               "partner.create": "#/$defs/PartnerCreate",
               "partner.update": "#/$defs/PartnerUpdate",
               "sale_order.confirm": "#/$defs/OrderConfirm",
-              "sale_order.create_quotation": "#/$defs/QuotationCreate"
+              "sale_order.create_quotation": "#/$defs/QuotationCreate",
+              "timesheet.log": "#/$defs/TimesheetLog"
             },
             "propertyName": "op"
           },
@@ -2092,6 +2348,9 @@
             },
             {
               "$ref": "#/$defs/NoteLog"
+            },
+            {
+              "$ref": "#/$defs/TimesheetLog"
             },
             {
               "$ref": "#/$defs/QuotationCreate"
