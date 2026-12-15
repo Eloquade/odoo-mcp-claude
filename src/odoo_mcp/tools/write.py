@@ -294,6 +294,18 @@ def register_write_tools(mcp: MCPServer, rt: Runtime) -> None:
         if not await cc.backend.can(model, op):
             raise ToolError(f"Your Odoo user is not allowed to {op} {model} records.")
 
+    async def _require_sender_email(cc: Any) -> None:
+        """Odoo refuses to post to a chatter when the author's partner has no e-mail address
+        ("Unable to send message, please configure the sender's email address"). Check at preview
+        time so the person is not asked to approve a write that is certain to fail."""
+        users = await cc.backend.read("res.users", [cc.principal.uid], ["partner_id"])
+        partner = users[0].get("partner_id") if users else None
+        pid = partner[0] if isinstance(partner, (list, tuple)) and partner else partner
+        rows = await cc.backend.read("res.partner", [pid], ["email"]) if isinstance(pid, int) else []
+        if not rows or not str(rows[0].get("email") or "").strip():
+            raise ToolError("Your Odoo user's contact has no e-mail address, and Odoo will not post to a chatter without one. "
+                            "Ask an Odoo administrator to set the e-mail on this user's contact (Settings > Users > the user > Email), then try again.")
+
     # -------------------------------------------------------------- planning (dry run; reads only)
     async def plan(cc: Any, ch: Any) -> _Plan:
         b = cc.backend
@@ -367,6 +379,7 @@ def register_write_tools(mcp: MCPServer, rt: Runtime) -> None:
         if isinstance(ch, NoteLog):
             await _require_acl(cc, ch.model, "write")  # posting needs write access on the record's model
             rec = await _visible(cc, ch.model, ch.res_id, "Record")
+            await _require_sender_email(cc)
             return _Plan(kind="post", model=ch.model, ids=[ch.res_id], method="message_post",
                          kwargs={"body": ch.body, "message_type": "comment", "subtype_xmlid": "mail.mt_note"},
                          target=f"{ch.model} #{ch.res_id} ({rec['display_name']})", summary="Log an internal note (no e-mail is sent)",

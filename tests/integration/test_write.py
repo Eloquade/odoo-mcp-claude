@@ -352,3 +352,29 @@ def _capture_reject(seen):
         seen.append(params.message)
         return types.ElicitResult(action="decline")
     return h
+
+
+async def test_note_is_refused_at_preview_when_the_users_contact_has_no_email(server, seed):
+    """Odoo refuses to post to a chatter when the author's partner has no e-mail. That must surface at the
+    dry run, before anyone is asked to approve a write that cannot succeed."""
+    from tests.harness import db_connect
+    tok = login_tokens(server, seed, "mcp.pm")
+    sel = "SELECT partner_id FROM res_users WHERE login='mcp.pm'"
+    with db_connect() as cn, cn.cursor() as cur:
+        cur.execute(sel)
+        pid = cur.fetchone()[0]
+        cur.execute("SELECT email FROM res_partner WHERE id=%s", (pid,))
+        saved = cur.fetchone()[0]
+        cur.execute("UPDATE res_partner SET email=NULL WHERE id=%s", (pid,))
+        cn.commit()
+    try:
+        before = snapshot()
+        r = await propose(server, tok, {"op": "note.log", "model": "project.task", "res_id": seed["ids"]["task_a"], "body": "hello"})
+        assert r.is_error is True and "no e-mail address" in tool_text(r) and "Traceback" not in tool_text(r)
+        assert before == snapshot()
+    finally:
+        with db_connect() as cn, cn.cursor() as cur:
+            cur.execute("UPDATE res_partner SET email=%s WHERE id=%s", (saved, pid))
+            cn.commit()
+    ok = await propose(server, tok, {"op": "note.log", "model": "project.task", "res_id": seed["ids"]["task_a"], "body": "hello"})
+    assert ok.is_error is not True        # once the e-mail is back the same note previews fine
