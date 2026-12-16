@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -55,6 +56,9 @@ class Settings:
     login_attempts_per_login: int = 6  # per 5 minutes
     login_attempts_per_ip: int = 10  # per 5 minutes
     register_per_hour: int = 20  # dynamic client registrations per client IP per hour (POST /register)
+    # Operator-set, never model-set: {"mcp.lawrence": "lawrence@company.com"} makes timesheet.log / find_timesheets(mine_only)
+    # act on the employee of that Odoo login instead of the MCP user's own employee. Odoo still enforces access rights.
+    timesheet_as: dict[str, str] = field(default_factory=dict)
     extra: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -84,6 +88,16 @@ class Settings:
         if write_mode not in ("elicit", "token_only", "off"):
             raise SystemExit("ODOO_MCP_WRITE_MODE must be elicit, token_only or off.")
         redirects = _env("ALLOWED_REDIRECTS")
+        ts_raw = _env("TIMESHEET_AS")
+        timesheet_as: dict[str, str] = {}
+        if ts_raw:
+            try:
+                parsed = json.loads(ts_raw)
+                if not isinstance(parsed, dict) or not all(isinstance(k, str) and isinstance(v, str) and k and v for k, v in parsed.items()):
+                    raise ValueError
+                timesheet_as = parsed
+            except ValueError:
+                raise SystemExit('ODOO_MCP_TIMESHEET_AS must be a JSON object of login -> login, e.g. {"mcp.lawrence": "lawrence@example.com"}.') from None
         return cls(
             odoo_url=_env("ODOO_URL").rstrip("/"),  # type: ignore[union-attr]
             odoo_db=_env("ODOO_DB"),  # type: ignore[arg-type]
@@ -100,4 +114,5 @@ class Settings:
             login_attempts_per_login=int(_env("LOGIN_ATTEMPTS_PER_LOGIN", "6")),  # type: ignore[arg-type]
             login_attempts_per_ip=int(_env("LOGIN_ATTEMPTS_PER_IP", "10")),  # type: ignore[arg-type]
             register_per_hour=int(_env("REGISTER_PER_HOUR", "20")),  # type: ignore[arg-type]
+            timesheet_as=timesheet_as,
         )

@@ -2435,6 +2435,59 @@
           "title": "QuoteLine",
           "type": "object"
         },
+        "TaskUpdate": {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "task.update",
+              "title": "Op",
+              "type": "string"
+            },
+            "id": {
+              "minimum": 1,
+              "title": "Id",
+              "type": "integer"
+            },
+            "status": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "done",
+                    "canceled",
+                    "open"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "done = mark complete, canceled = mark cancelled, open = reopen (In Progress).",
+              "title": "Status"
+            },
+            "stage": {
+              "anyOf": [
+                {
+                  "maxLength": 60,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Stage name within the task's own project; must match exactly one stage.",
+              "title": "Stage"
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "title": "TaskUpdate",
+          "type": "object"
+        },
         "TimesheetLog": {
           "additionalProperties": false,
           "properties": {
@@ -2512,6 +2565,7 @@
               "partner.update": "#/$defs/PartnerUpdate",
               "sale_order.confirm": "#/$defs/OrderConfirm",
               "sale_order.create_quotation": "#/$defs/QuotationCreate",
+              "task.update": "#/$defs/TaskUpdate",
               "timesheet.log": "#/$defs/TimesheetLog"
             },
             "propertyName": "op"
@@ -2528,6 +2582,9 @@
             },
             {
               "$ref": "#/$defs/LeadUpdate"
+            },
+            {
+              "$ref": "#/$defs/TaskUpdate"
             },
             {
               "$ref": "#/$defs/NoteLog"

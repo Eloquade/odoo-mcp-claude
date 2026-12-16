@@ -92,8 +92,11 @@ boxed in:
 | `partner.create` | New contact | `create` |
 | `partner.update` | Change allowlisted contact fields (null = no change, empty string = clear it, and the preview says "CLEARS") | `write` |
 | `lead.create` / `lead.update` | New or changed lead / opportunity | `create` / `write` |
+| `task.update` | Mark a task done / cancelled / reopened, and/or move it to another stage of its own project. Nothing else on a task can be changed (no reassigning, renaming or deleting); the change is refused if the task was edited after the preview | `write` |
 | `note.log` | Internal note on a partner, lead, sale order or project task (never an e-mail) | `message_post` with `message_type=comment`, internal subtype |
 | `timesheet.log` | One timesheet entry (project, optional task, hours ≤ 24, date, description) for the caller's own employee record; Odoo picks the employee, it cannot be set | `create` |
+
+By default hours go to the MCP user's own employee. If the person's main Odoo login is a different user, an operator can set `ODOO_MCP_TIMESHEET_AS='{"mcp.lawrence": "main.login"}'`: `timesheet.log` then logs to that login's employee (the preview names the employee) and `find_timesheets(mine_only)` reads it. The model cannot choose the employee, and Odoo still decides whether the MCP user may write that employee's timesheets, so the MCP user needs the **Timesheets: User: all timesheets** group (not an administrator group).
 | `sale_order.create_quotation` | Draft quotation with lines | `create` |
 | `sale_order.confirm` | Confirm a draft quotation | `action_confirm` |
 

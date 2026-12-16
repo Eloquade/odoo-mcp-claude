@@ -378,3 +378,158 @@ async def test_note_is_refused_at_preview_when_the_users_contact_has_no_email(se
             cn.commit()
     ok = await propose(server, tok, {"op": "note.log", "model": "project.task", "res_id": seed["ids"]["task_a"], "body": "hello"})
     assert ok.is_error is not True        # once the e-mail is back the same note previews fine
+
+
+# --------------------------------------------------------------------------- timesheets redirected to the person's main employee
+@pytest.fixture
+def redirected(seed):
+    """A server where mcp.ts and mcp.pm are configured to log to joe.regular's timesheet (stand-in for the person's main login)."""
+    from tests.harness import start_server
+    srv = start_server(timesheet_as={"mcp.ts": "joe.regular", "mcp.pm": "joe.regular"})
+    try:
+        yield srv
+    finally:
+        srv.stop()
+
+
+def _employee_of_line(line_id):
+    from tests.harness import db_connect
+    with db_connect() as cn, cn.cursor() as cur:
+        cur.execute("SELECT e.name, l.unit_amount FROM account_analytic_line l JOIN hr_employee e ON e.id=l.employee_id WHERE l.id=%s", (line_id,))
+        return cur.fetchone()
+
+
+async def test_timesheet_log_goes_to_the_configured_employee(redirected, seed):
+    tok = login_tokens(redirected, seed, "mcp.ts")
+    j = tool_json(await propose(redirected, tok, {"op": "timesheet.log", "project_id": seed["ids"]["project"], "hours": 1.25, "description": "Redirected"}))
+    emp = next(d for d in j["diff"] if d["field"] == "employee")["new"]
+    assert "Joe Regular" in emp and "joe.regular" in emp                  # the approver is told exactly whose timesheet this is
+    r = tool_json(await apply(redirected, tok, j["change_token"], elicit=approve()))
+    assert r["applied"] is True
+    assert _employee_of_line(r["record_id"]) == ("Joe Regular", 1.25)
+
+
+async def test_the_model_still_cannot_choose_the_employee(redirected, seed):
+    tok = login_tokens(redirected, seed, "mcp.ts")
+    before = snapshot()
+    r = await propose(redirected, tok, {"op": "timesheet.log", "project_id": seed["ids"]["project"], "hours": 1, "description": "x", "employee_id": 1})
+    assert r.is_error is True
+    assert before == snapshot()
+
+
+async def test_odoo_still_decides_whether_the_mcp_user_may_write_that_timesheet(redirected, seed):
+    """mcp.pm only has 'own timesheets', so Odoo refuses to create a line for another employee; we add no privilege."""
+    tok = login_tokens(redirected, seed, "mcp.pm")
+    before = sql_value("SELECT count(*) FROM account_analytic_line")
+    j = tool_json(await propose(redirected, tok, {"op": "timesheet.log", "project_id": seed["ids"]["project"], "hours": 1, "description": "should be refused"}))
+    r = await apply(redirected, tok, j["change_token"], elicit=approve())
+    assert r.is_error is True and "Traceback" not in tool_text(r)
+    assert sql_value("SELECT count(*) FROM account_analytic_line") == before
+
+
+async def test_configured_login_without_an_employee_is_refused_at_preview(seed):
+    from tests.harness import start_server
+    srv = start_server(timesheet_as={"mcp.ts": "nobody.at.all"})
+    try:
+        tok = login_tokens(srv, seed, "mcp.ts")
+        before = snapshot()
+        r = await propose(srv, tok, {"op": "timesheet.log", "project_id": seed["ids"]["project"], "hours": 1, "description": "x"})
+        assert r.is_error is True and "nobody.at.all" in tool_text(r) and "Traceback" not in tool_text(r)
+        assert before == snapshot()
+    finally:
+        srv.stop()
+
+
+async def test_mine_only_follows_the_configured_employee(redirected, seed):
+    tok = login_tokens(redirected, seed, "mcp.ts")
+    wrote = tool_json(await propose(redirected, tok, {"op": "timesheet.log", "project_id": seed["ids"]["project"], "hours": 0.5, "description": "Mine marker"}))
+    assert tool_json(await apply(redirected, tok, wrote["change_token"], elicit=approve()))["applied"] is True
+    async with mcp_client(redirected, tok.access) as c:
+        j = tool_json(await c.call_tool("find_timesheets", {"mine_only": True, "limit": 50}))
+    assert any("Mine marker" in x["name"] for x in j["records"]), j
+
+
+def test_timesheet_as_must_be_a_json_object(monkeypatch):
+    from odoo_mcp.config import Settings
+    for k, v in {"ODOO_URL": "http://x", "ODOO_DB": "d", "PUBLIC_URL": "https://m.example", "MASTER_KEY": "k" * 40}.items():
+        monkeypatch.setenv(f"ODOO_MCP_{k}", v)
+    monkeypatch.setenv("ODOO_MCP_TIMESHEET_AS", '{"mcp.a": "main@example.com"}')
+    assert Settings.from_env().timesheet_as == {"mcp.a": "main@example.com"}
+    for bad in ('["mcp.a"]', '{"mcp.a": 5}', "not json", '{"": "x"}'):
+        monkeypatch.setenv("ODOO_MCP_TIMESHEET_AS", bad)
+        with pytest.raises(SystemExit):
+            Settings.from_env()
+
+
+# --------------------------------------------------------------------------- task.update (mark done / stage)
+def _task_row(tid):
+    from tests.harness import db_connect
+    with db_connect() as cn, cn.cursor() as cur:
+        cur.execute("SELECT t.state, s.name->>'en_US' FROM project_task t LEFT JOIN project_task_type s ON s.id=t.stage_id WHERE t.id=%s", (tid,))
+        return cur.fetchone()
+
+
+@pytest.fixture
+def task_reset(seed):
+    yield seed["ids"]["task_a"]
+    from tests.harness import db_connect
+    with db_connect() as cn, cn.cursor() as cur:
+        cur.execute("UPDATE project_task SET state='01_in_progress', stage_id=NULL WHERE id=%s", (seed["ids"]["task_a"],))
+        cn.commit()
+
+
+async def test_mark_a_task_done_previews_then_applies(server, seed, task_reset):
+    tok = login_tokens(server, seed, "mcp.pm")
+    j = tool_json(await propose(server, tok, {"op": "task.update", "id": task_reset, "status": "done"}))
+    assert any(d["field"] == "status" and d["old"] == "In Progress" and d["new"] == "Done" for d in j["diff"])
+    assert _task_row(task_reset)[0] == "01_in_progress"                    # the preview wrote nothing
+    assert tool_json(await apply(server, tok, j["change_token"], elicit=approve()))["applied"] is True
+    assert _task_row(task_reset)[0] == "1_done"
+    # reopening is its own previewed, approved change
+    j2 = tool_json(await propose(server, tok, {"op": "task.update", "id": task_reset, "status": "open"}))
+    assert tool_json(await apply(server, tok, j2["change_token"], elicit=approve()))["applied"] is True
+    assert _task_row(task_reset)[0] == "01_in_progress"
+
+
+async def test_cancel_and_stage_move_in_one_change(server, seed, task_reset):
+    tok = login_tokens(server, seed, "mcp.pm")
+    j = tool_json(await propose(server, tok, {"op": "task.update", "id": task_reset, "status": "canceled", "stage": "mcptest review"}))
+    assert {d["field"] for d in j["diff"]} == {"status", "stage"}
+    assert tool_json(await apply(server, tok, j["change_token"], elicit=approve()))["applied"] is True
+    assert _task_row(task_reset) == ("1_canceled", "MCPTEST Review")
+
+
+@pytest.mark.parametrize("change", [
+    {"status": "done", "bogus": 1},                       # unknown field
+    {"status": "deleted"},                                # not a status we allow
+    {},                                                   # nothing to change
+    {"stage": "MCPTEST Foreign Stage"},                   # a stage that is not in the task's project
+    {"stage": "No Such Stage"},
+    {"status": "open"},                                   # already open -> nothing would change
+])
+async def test_task_update_rejections_write_nothing(server, seed, task_reset, change):
+    tok = login_tokens(server, seed, "mcp.pm")
+    before = snapshot()
+    r = await propose(server, tok, {"op": "task.update", "id": task_reset, **change})
+    assert r.is_error is True and "Traceback" not in tool_text(r)
+    assert before == snapshot()
+
+
+async def test_task_update_on_a_task_the_user_cannot_see_is_refused(server, seed):
+    tok = login_tokens(server, seed, "mcp.noaccess")
+    before = snapshot()
+    r = await propose(server, tok, {"op": "task.update", "id": seed["ids"]["task_priv"], "status": "done"})
+    assert r.is_error is True and "Traceback" not in tool_text(r)
+    assert before == snapshot()
+
+
+async def test_task_update_is_refused_if_the_task_changed_after_the_preview(server, seed, task_reset):
+    tok = login_tokens(server, seed, "mcp.pm")
+    j = tool_json(await propose(server, tok, {"op": "task.update", "id": task_reset, "status": "done"}))
+    from tests.harness import db_connect
+    with db_connect() as cn, cn.cursor() as cur:                           # someone edits the task in Odoo meanwhile
+        cur.execute("UPDATE project_task SET write_date = now() + interval '1 minute' WHERE id=%s", (task_reset,))
+        cn.commit()
+    r = await apply(server, tok, j["change_token"], elicit=approve())
+    assert r.is_error is True or tool_json(r).get("applied") is not True
+    assert _task_row(task_reset)[0] == "01_in_progress"

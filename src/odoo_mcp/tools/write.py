@@ -31,6 +31,7 @@ from ..crypto import new_secret, seal, unseal
 from ..odoo.base import OdooAccessError, OdooConnectionError, OdooError, OdooPolicyError, OdooUserError
 from ..runtime import Runtime
 from ..sanitize import clean_text, strip_invisible
+from ._timesheet import configured_employee
 
 _EMAIL = re.compile(r"^[^@\s<>\"']{1,64}@[^@\s<>\"']{1,190}\.[A-Za-z]{2,}$")
 _STR = dict(max_length=200)
@@ -160,6 +161,29 @@ class LeadUpdate(_Op):
         return self
 
 
+class TaskUpdate(_Op):
+    op: Literal["task.update"]
+    id: Annotated[int, Field(ge=1)]
+    status: Literal["done", "canceled", "open"] | None = Field(default=None, description="done = mark complete, canceled = mark cancelled, open = reopen (In Progress).")
+    stage: Annotated[str | None, Field(max_length=60, description="Stage name within the task's own project; must match exactly one stage.")] = None
+
+    @field_validator("stage")
+    @classmethod
+    def _clean(cls, v: str | None) -> str | None:
+        return _s(v, 60)
+
+    @model_validator(mode="after")
+    def _something(self) -> "TaskUpdate":
+        if self.status is None and self.stage is None:
+            raise ValueError("specify a status and/or a stage")
+        return self
+
+
+_TASK_STATE = {"done": "1_done", "canceled": "1_canceled", "open": "01_in_progress"}
+_TASK_STATE_LABEL = {"1_done": "Done", "1_canceled": "Cancelled", "01_in_progress": "In Progress", "02_changes_requested": "Changes Requested",
+                     "03_approved": "Approved", "04_waiting_normal": "Waiting"}
+
+
 class NoteLog(_Op):
     op: Literal["note.log"]
     model: Literal["res.partner", "crm.lead", "sale.order", "project.task"]
@@ -210,7 +234,7 @@ class OrderConfirm(_Op):
 
 
 Change = Annotated[
-    Union[PartnerCreate, PartnerUpdate, LeadCreate, LeadUpdate, NoteLog, TimesheetLog, QuotationCreate, OrderConfirm],
+    Union[PartnerCreate, PartnerUpdate, LeadCreate, LeadUpdate, TaskUpdate, NoteLog, TimesheetLog, QuotationCreate, OrderConfirm],
     Field(discriminator="op"),
 ]
 _ADAPTER = None  # built lazily (TypeAdapter import cost)
@@ -376,6 +400,33 @@ def register_write_tools(mcp: MCPServer, rt: Runtime) -> None:
             return _Plan(kind="write", model="crm.lead", ids=[ch.id], values=vals, target=f"crm.lead #{ch.id} ({cur['display_name']})",
                          summary=f"Update opportunity '{cur['display_name']}'", diff=diff, write_dates={str(ch.id): str(cur["write_date"])})
 
+        if isinstance(ch, TaskUpdate):
+            await _require_acl(cc, "project.task", "write")
+            rows = await b.read("project.task", [ch.id], ["id", "display_name", "write_date", "state", "stage_id", "project_id", "is_closed"])
+            if not rows:
+                raise ToolError(f"Task #{ch.id} was not found or you do not have access to it.")
+            cur = rows[0]
+            vals: dict[str, Any] = {}
+            diff: list[DiffLine] = []
+            if ch.stage:
+                if not cur.get("project_id"):
+                    raise ToolError("This task has no project, so there is no stage to move it to.")
+                st = await b.search_read("project.task.type", [["name", "=ilike", ch.stage], ["project_ids", "in", [cur["project_id"][0]]]], ["id", "name"], limit=3)
+                if len(st) != 1:
+                    raise ToolError(f"Stage name {ch.stage!r} must match exactly one stage of project '{cur['project_id'][1]}' (found {len(st)}).")
+                if not cur.get("stage_id") or cur["stage_id"][0] != st[0]["id"]:
+                    vals["stage_id"] = st[0]["id"]
+                    diff.append(DiffLine(field="stage", old=_show(cur.get("stage_id")), new=st[0]["name"]))
+            if ch.status:
+                new_state = _TASK_STATE[ch.status]
+                if cur.get("state") != new_state:
+                    vals["state"] = new_state
+                    diff.append(DiffLine(field="status", old=_TASK_STATE_LABEL.get(cur.get("state"), str(cur.get("state"))), new=_TASK_STATE_LABEL[new_state]))
+            if not diff:
+                raise ToolError("Nothing would change: the task already has this status and stage.")
+            return _Plan(kind="write", model="project.task", ids=[ch.id], values=vals, target=f"project.task #{ch.id} ({cur['display_name']})",
+                         summary=f"Update task '{cur['display_name']}'", diff=diff, write_dates={str(ch.id): str(cur["write_date"])})
+
         if isinstance(ch, NoteLog):
             await _require_acl(cc, ch.model, "write")  # posting needs write access on the record's model
             rec = await _visible(cc, ch.model, ch.res_id, "Record")
@@ -396,6 +447,9 @@ def register_write_tools(mcp: MCPServer, rt: Runtime) -> None:
             if not prj.get("allow_timesheets"):
                 raise ToolError(f"Project '{prj['display_name']}' does not allow timesheets.")
             vals: dict[str, Any] = {"project_id": ch.project_id, "unit_amount": ch.hours, "name": ch.description}
+            emp = await configured_employee(cc)
+            if emp:
+                vals["employee_id"] = emp["id"]
             diff = [DiffLine(field="project", new=prj["display_name"])]
             if ch.task_id:
                 tsk = (await b.read("project.task", [ch.task_id], ["id", "display_name", "project_id"]) or [None])[0]
@@ -417,7 +471,8 @@ def register_write_tools(mcp: MCPServer, rt: Runtime) -> None:
                 warn.append(f"{ch.hours:g} hours in one entry is unusually long.")
             diff += [DiffLine(field="date", new=str(ch.date) if ch.date else "today"), DiffLine(field="hours", new=f"{ch.hours:g}"),
                      DiffLine(field="description", new=ch.description),
-                     DiffLine(field="employee", new="you (Odoo uses your own employee record)")]
+                     DiffLine(field="employee", new=(f"{emp['name']} (this connection logs to {emp['login']}'s timesheet)" if emp
+                                                     else "you (Odoo uses your own employee record)"))]
             return _Plan(kind="create", model="account.analytic.line", values=vals, target=f"new timesheet entry on '{prj['display_name']}'",
                          summary=f"Log {ch.hours:g} h on '{prj['display_name']}'", diff=diff, warnings=warn)
 

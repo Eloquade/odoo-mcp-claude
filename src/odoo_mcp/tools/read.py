@@ -14,6 +14,7 @@ from ..odoo.base import OdooPolicyError
 from ..policy import GENERIC_QUERY_MODELS, REGISTRY, check_fields, get_policy, validate_domain, validate_order
 from ..render import render_rows
 from ..sanitize import clean_text, fence
+from ._timesheet import configured_employee
 from ..runtime import Runtime
 
 READ_HINTS = dict(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
@@ -353,7 +354,8 @@ def register_read_tools(mcp: MCPServer, rt: Runtime) -> None:
             if task_id:
                 dom.append(["task_id", "=", task_id])
             if mine_only:
-                dom.append(["user_id", "=", cc.principal.uid])
+                emp = await configured_employee(cc)       # redirected to the person's main employee when the operator set it up
+                dom.append(["employee_id", "=", emp["id"]] if emp else ["user_id", "=", cc.principal.uid])
             if date_from:
                 dom.append(["date", ">=", str(date_from)])
             if date_to:
