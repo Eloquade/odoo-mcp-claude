@@ -1436,6 +1436,189 @@
     }
   },
   {
+    "name": "find_calendar_events",
+    "title": "Find calendar events",
+    "description": "List calendar events (meetings, calls, all-day items) in a date range, soonest first. With no dates it returns TODAY in the user's time zone, which is the way to answer 'what is my schedule today'. Defaults to events you attend; set mine_only=false to see other people's events that Odoo lets you see. Times: start/stop are UTC as stored by Odoo; start_local/stop_local are in the stated time zone. Read-only.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "date_from": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "First day (inclusive), local. Default: today.",
+          "title": "Date From"
+        },
+        "date_to": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Last day (inclusive), local. Default: same as date_from.",
+          "title": "Date To"
+        },
+        "mine_only": {
+          "default": true,
+          "description": "Only events where the connected Odoo user is an attendee.",
+          "title": "Mine Only",
+          "type": "boolean"
+        },
+        "include_details": {
+          "default": false,
+          "description": "Also return each event's description (untrusted text).",
+          "title": "Include Details",
+          "type": "boolean"
+        },
+        "timezone": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "IANA name such as Asia/Manila. Default: the Odoo user's time zone, else UTC.",
+          "title": "Timezone"
+        },
+        "limit": {
+          "default": 20,
+          "description": "Maximum rows to return (1-50).",
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Rows to skip, for paging.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        }
+      },
+      "title": "find_calendar_eventsArguments"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Page": {
+          "properties": {
+            "total": {
+              "description": "Rows matching the filters.",
+              "title": "Total",
+              "type": "integer"
+            },
+            "returned": {
+              "title": "Returned",
+              "type": "integer"
+            },
+            "offset": {
+              "title": "Offset",
+              "type": "integer"
+            },
+            "next_offset": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pass as `offset` to get the next page; null when done.",
+              "title": "Next Offset"
+            },
+            "omitted_for_size": {
+              "default": 0,
+              "description": "Rows dropped to respect the result size cap (page again to see them).",
+              "title": "Omitted For Size",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "total",
+            "returned",
+            "offset",
+            "next_offset"
+          ],
+          "title": "Page",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "records": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Records",
+          "type": "array"
+        },
+        "page": {
+          "$ref": "#/$defs/Page"
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notice"
+        },
+        "timezone": {
+          "description": "Time zone used for the date window and for start_local / stop_local.",
+          "title": "Timezone",
+          "type": "string"
+        },
+        "window": {
+          "description": "The local date range that was searched.",
+          "title": "Window",
+          "type": "string"
+        }
+      },
+      "required": [
+        "model",
+        "records",
+        "page",
+        "timezone",
+        "window"
+      ],
+      "title": "CalendarResult",
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Find calendar events",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "odoo_query",
     "title": "Query Odoo records (guarded)",
     "description": "Read-only search on a fixed set of Odoo models (res.partner, crm.lead, product.product, sale.order, sale.order.line, account.move) using an Odoo domain. Only allowlisted fields, operators and relations are accepted; there are no writes and no method calls.",

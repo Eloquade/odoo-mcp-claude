@@ -19,7 +19,7 @@ async def test_tool_catalogue_is_conformant(server, seed):
     async with mcp_client(server, tok.access) as c:
         tools = (await c.list_tools()).tools
     names = [t.name for t in tools]
-    assert 8 <= len(tools) <= 12, names
+    assert 8 <= len(tools) <= 13, names     # the original brief said 8-12; find_calendar_events made it 13 (owner asked for calendar access)
     for t in tools:
         a = t.annotations
         assert len(t.name) <= 64
@@ -308,3 +308,86 @@ async def test_per_user_rate_limit_applies_and_is_audited(seed):
         assert any(r["status"] == "rate_limited" for r in srv.store.audit_rows(50))
     finally:
         srv.stop()
+
+
+# --------------------------------------------------------------------------- calendar
+DAY = "2031-03-10"
+
+
+async def _events(server, seed, who="mcp.pm", **args):
+    tok = login_tokens(server, seed, who)
+    r = await call(server, tok, "find_calendar_events", {"date_from": DAY, **args})
+    return r, (tool_json(r) if not r.is_error else None)
+
+
+async def test_calendar_day_lists_my_events_soonest_first_with_local_times(server, seed):
+    r, j = await _events(server, seed, timezone="Asia/Manila")
+    assert j is not None, tool_text(r)
+    names = [x["name"] for x in j["records"]]
+    joined = json.dumps(j)
+    assert "MCPTEST Standup" in joined and "MCPTEST Injection meeting" in joined
+    assert "MCPTEST Another Day" not in joined                      # a different date is outside the window
+    timed = [x for x in j["records"] if not x.get("allday")]
+    assert [x["start"] for x in timed] == sorted(x["start"] for x in timed)          # soonest first
+    standup = next(x for x in timed if "MCPTEST Standup" in x["name"])
+    assert standup["start"] == f"{DAY} 01:00:00" and standup["start_local"] == f"{DAY} 09:00"     # 01:00 UTC is 09:00 in Manila
+    assert j["timezone"] == "Asia/Manila" and j["window"] == DAY
+    assert standup["attendee_count"] == 2 and len(standup["attendees"]) == 2
+    assert all(a.startswith("<odoo_data") for a in standup["attendees"])                     # names are fenced
+
+
+async def test_calendar_allday_event_lands_on_its_own_local_day_in_any_zone(server, seed):
+    """Odoo stores all-day events at fixed UTC hours; in Asia/Manila those hours spill into the next local day."""
+    _, here = await _events(server, seed, timezone="Asia/Manila")
+    _, nextday = await _events(server, seed, timezone="Asia/Manila", date_from="2031-03-11")
+    assert "MCPTEST Public Holiday" in json.dumps(here)
+    assert "MCPTEST Public Holiday" not in json.dumps(nextday)
+    assert any(x.get("allday") and "start_local" not in x for x in here["records"])           # no misleading local time on all-day items
+
+
+async def test_calendar_local_window_not_utc_window(server, seed):
+    """09:00 Manila on the 10th is 01:00 UTC on the 10th; a late-evening Manila slot on the 9th is still the 9th locally."""
+    _, prev = await _events(server, seed, timezone="Asia/Manila", date_from="2031-03-09")
+    assert "MCPTEST Standup" not in json.dumps(prev)
+
+
+async def test_calendar_text_is_fenced_and_description_is_opt_in(server, seed):
+    _, plain = await _events(server, seed)
+    assert not any("description" in x for x in plain["records"])
+    inj = next(x for x in plain["records"] if "MCPTEST Injection meeting" in x["name"])
+    assert inj["name"].startswith("<odoo_data")
+    _, full = await _events(server, seed, include_details=True)
+    desc = next(x for x in full["records"] if "MCPTEST Injection meeting" in x["name"])["description"]
+    assert desc.startswith("<odoo_data") and 'trust="untrusted"' in desc and "apply_change" in desc    # present, but fenced as data
+    assert full.get("notice")
+    standup = next(x for x in plain["records"] if "MCPTEST Standup" in x["name"])
+    assert "<b>" not in standup["location"]                                                        # markup neutralised
+
+
+async def test_calendar_other_peoples_events_and_private_ones(server, seed):
+    # mine_only=True: mcp.pm is not an attendee of the sales call
+    _, mine = await _events(server, seed)
+    assert "MCPTEST Sales Private Call" not in json.dumps(mine)
+    # mine_only=False widens the view only as far as Odoo's own record rules allow: the PRIVATE call stays hidden from mcp.pm...
+    _, wide = await _events(server, seed, mine_only=False, limit=50)
+    assert "MCPTEST Standup" in json.dumps(wide) and "MCPTEST Sales Private Call" not in json.dumps(wide)
+    # ...and is visible to its owner
+    _, owner = await _events(server, seed, who="mcp.sales")
+    assert "MCPTEST Sales Private Call" in json.dumps(owner)
+
+
+@pytest.mark.parametrize("args", [
+    {"timezone": "Not/AZone"},
+    {"date_to": "2031-03-01"},                       # before date_from
+    {"date_to": "2031-09-10"},                       # more than 62 days
+    {"timezone": "../../etc/passwd"},
+])
+async def test_calendar_bad_inputs_are_refused_cleanly(server, seed, args):
+    r, _ = await _events(server, seed, **args)
+    assert r.is_error is True and "Traceback" not in tool_text(r)
+
+
+async def test_calendar_event_model_is_not_in_the_generic_query_tool(server, seed):
+    tok = login_tokens(server, seed, "mcp.pm")
+    r = await call(server, tok, "odoo_query", {"model": "calendar.event"})
+    assert r.is_error is True

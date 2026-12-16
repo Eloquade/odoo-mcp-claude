@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, time, timedelta, timezone as _tz
+from zoneinfo import ZoneInfo
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context, MCPServer
@@ -12,6 +13,7 @@ from pydantic import BaseModel, Field
 from ..odoo.base import OdooPolicyError
 from ..policy import GENERIC_QUERY_MODELS, REGISTRY, check_fields, get_policy, validate_domain, validate_order
 from ..render import render_rows
+from ..sanitize import clean_text, fence
 from ..runtime import Runtime
 
 READ_HINTS = dict(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
@@ -91,6 +93,15 @@ async def _list(cc: Any, model: str, domain: list, fields: list[str], limit: int
 
 class TimesheetResult(RecordsResult):
     total_hours: float | None = Field(default=None, description="Hours across ALL matching entries (not just this page); null if it could not be summed.")
+
+
+class CalendarResult(RecordsResult):
+    timezone: str = Field(description="Time zone used for the date window and for start_local / stop_local.")
+    window: str = Field(description="The local date range that was searched.")
+
+
+_UTC_FMT = "%Y-%m-%d %H:%M:%S"
+MAX_CALENDAR_DAYS = 62
 
 
 def register_read_tools(mcp: MCPServer, rt: Runtime) -> None:
@@ -356,6 +367,78 @@ def register_read_tools(mcp: MCPServer, rt: Runtime) -> None:
             except Exception:  # noqa: BLE001 - the total is a convenience; the listing above already succeeded
                 total_hours = None
             return TimesheetResult(**res.model_dump(), total_hours=total_hours)
+
+    # ------------------------------------------------------------------ calendar
+    @mcp.tool(name="find_calendar_events", title="Find calendar events", annotations=ann("Find calendar events"),
+              description="List calendar events (meetings, calls, all-day items) in a date range, soonest first. With no dates it returns TODAY in the "
+                          "user's time zone, which is the way to answer 'what is my schedule today'. Defaults to events you attend; set mine_only=false "
+                          "to see other people's events that Odoo lets you see. Times: start/stop are UTC as stored by Odoo; start_local/stop_local "
+                          "are in the stated time zone. Read-only.")
+    async def find_calendar_events(
+        ctx: Context,
+        date_from: Annotated[date | None, Field(description="First day (inclusive), local. Default: today.")] = None,
+        date_to: Annotated[date | None, Field(description="Last day (inclusive), local. Default: same as date_from.")] = None,
+        mine_only: Annotated[bool, Field(description="Only events where the connected Odoo user is an attendee.")] = True,
+        include_details: Annotated[bool, Field(description="Also return each event's description (untrusted text).")] = False,
+        timezone: Annotated[str | None, Field(max_length=64, description="IANA name such as Asia/Manila. Default: the Odoo user's time zone, else UTC.")] = None,
+        limit: Limit = 20,
+        offset: Offset = 0,
+    ) -> CalendarResult:
+        args = dict(date_from=str(date_from) if date_from else None, date_to=str(date_to) if date_to else None, mine_only=mine_only,
+                    include_details=include_details, timezone=timezone, limit=limit, offset=offset)
+        async with rt.call("find_calendar_events", args) as cc:
+            me = await cc.backend.read("res.users", [cc.principal.uid], ["tz", "partner_id"])
+            me0 = me[0] if me else {}
+            tzname = timezone or me0.get("tz") or "UTC"
+            try:
+                zi = ZoneInfo(tzname)
+            except Exception:  # noqa: BLE001 - unknown / malformed zone name
+                raise OdooPolicyError(f"Unknown time zone {tzname!r}. Use an IANA name such as Asia/Manila.") from None
+            d0 = date_from or datetime.now(zi).date()
+            d1 = date_to or d0
+            if d1 < d0:
+                raise OdooPolicyError("date_to is before date_from.")
+            if (d1 - d0).days >= MAX_CALENDAR_DAYS:
+                raise OdooPolicyError(f"Ask for at most {MAX_CALENDAR_DAYS} days at a time.")
+            lo = datetime.combine(d0, time.min, zi).astimezone(_tz.utc).strftime(_UTC_FMT)
+            hi = datetime.combine(d1 + timedelta(days=1), time.min, zi).astimezone(_tz.utc).strftime(_UTC_FMT)
+            dom: list = []
+            if mine_only:
+                pid = me0.get("partner_id")
+                pid = pid[0] if isinstance(pid, (list, tuple)) and pid else pid
+                if not isinstance(pid, int):
+                    raise OdooPolicyError("Could not determine your Odoo contact, so your own events cannot be selected.")
+                dom.append(["partner_ids", "in", [pid]])
+            # Timed events overlap the window in UTC; all-day events are matched by their calendar dates, because Odoo stores
+            # them at fixed UTC hours that fall on the wrong local day in many time zones.
+            dom += ["|",
+                    "&", ["allday", "=", False], "&", ["start", "<", hi], ["stop", ">=", lo],
+                    "&", ["allday", "=", True], "&", ["start_date", "<=", str(d1)], ["stop_date", ">=", str(d0)]]
+            pol = get_policy("calendar.event")
+            fields = list(pol.summary_fields) + (["description"] if include_details else [])
+            res = await _list(cc, "calendar.event", dom, fields, limit, offset)
+            # Convenience for the model: local times, and attendee names (fenced, they are third-party text).
+            names: dict[int, str] = {}
+            try:
+                ids = sorted({i for r in res.records for i in (r.get("partner_ids") or []) if isinstance(i, int)})[:200]
+                if ids:
+                    names = {r["id"]: r.get("display_name") or "" for r in await cc.backend.read("res.partner", ids, ["id", "display_name"])}
+            except Exception:  # noqa: BLE001 - names are optional; the listing itself already succeeded
+                names = {}
+            for r in res.records:
+                if not r.get("allday"):
+                    for k in ("start", "stop"):
+                        try:
+                            r[f"{k}_local"] = datetime.strptime(r[k], _UTC_FMT).replace(tzinfo=_tz.utc).astimezone(zi).strftime("%Y-%m-%d %H:%M")
+                        except (KeyError, TypeError, ValueError):
+                            pass
+                pids = [i for i in (r.get("partner_ids") or []) if isinstance(i, int)]
+                r["attendee_count"] = len(pids)
+                if names:
+                    r["attendees"] = [fence(f"calendar.event#{r.get('id')}.attendee", clean_text(names[i], 80)) for i in pids[:20] if names.get(i)]
+            if names and not res.notice:
+                res.notice = UNTRUSTED_NOTICE
+            return CalendarResult(**res.model_dump(), timezone=tzname, window=f"{d0} to {d1}" if d1 != d0 else str(d0))
 
     # ------------------------------------------------------------------ the ONE guarded generic tool
     @mcp.tool(name="odoo_query", title="Query Odoo records (guarded)", annotations=ann("Query Odoo records (guarded)"),

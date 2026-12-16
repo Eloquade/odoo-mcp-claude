@@ -14,7 +14,7 @@ A remote **MCP server that connects Claude to Odoo 18 (and 19)** (claude.ai cust
 |---|---|
 | [docs/01-threat-model.md](docs/01-threat-model.md) | Threats, named mitigations, proof |
 | [docs/02-architecture-decision.md](docs/02-architecture-decision.md) | External server vs module; SaaS / Odoo.sh / on-prem |
-| [docs/03-tool-catalogue.md](docs/03-tool-catalogue.md) | The 12 tools, schemas, limits |
+| [docs/03-tool-catalogue.md](docs/03-tool-catalogue.md) | The 13 tools, schemas, limits |
 | [docs/04-auth.md](docs/04-auth.md) | OAuth design, static-key fallback, audit log |
 | [docs/05-verification.md](docs/05-verification.md) | What was run, results, **what is not verified** |
 | [docs/06-reference-module-review.md](docs/06-reference-module-review.md) | `dev_odoo_mcp_server`: keep / reject |

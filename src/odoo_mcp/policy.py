@@ -186,6 +186,20 @@ REGISTRY: dict[str, ModelPolicy] = {
         summary_fields=("id", "date", "project_id", "task_id", "employee_id", "unit_amount", "name"),
         default_order="date desc",
     ),
+    # Not in GENERIC_QUERY_MODELS: the only way in is find_calendar_events (time-zone aware, attendee names resolved).
+    # Odoo's own record rules decide which events (and which private ones) the caller may see.
+    "calendar.event": ModelPolicy(
+        model="calendar.event",
+        label="Calendar event",
+        no_sort=_fs("display_name", "partner_ids"),
+        fields=_fs("id", "display_name", "name", "start", "stop", "start_date", "stop_date", "allday", "duration", "location", "videocall_location", "description",
+                   "privacy", "show_as", "user_id", "partner_ids", "active", "write_date"),
+        relations={"user_id": "res.users"},
+        untrusted_text=_fs("name", "location", "videocall_location"),
+        untrusted_html=_fs("description"),
+        summary_fields=("id", "name", "start", "stop", "allday", "location", "videocall_location", "privacy", "show_as", "user_id", "partner_ids"),
+        default_order="start asc",
+    ),
     "mail.message": ModelPolicy(
         model="mail.message",
         label="Chatter message",
