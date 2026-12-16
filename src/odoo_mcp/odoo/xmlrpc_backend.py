@@ -194,6 +194,10 @@ class XmlRpcBackend(OdooBackend):
         res = await self._execute(model, "create", [values])
         return int(res[0] if isinstance(res, list) else res)
 
+    async def create_many(self, model: str, values_list: list[dict[str, Any]]) -> list[int]:
+        res = await self._execute(model, "create", [values_list])
+        return [int(x) for x in res]
+
     async def write(self, model: str, ids: list[int], values: dict[str, Any]) -> bool:
         return bool(await self._execute(model, "write", [ids, values]))
 

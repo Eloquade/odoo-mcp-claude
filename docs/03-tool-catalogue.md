@@ -95,6 +95,7 @@ boxed in:
 | `task.update` | Mark a task done / cancelled / reopened, and/or move it to another stage of its own project. Nothing else on a task can be changed (no reassigning, renaming or deleting); the change is refused if the task was edited after the preview | `write` |
 | `note.log` | Internal note on a partner, lead, sale order or project task (never an e-mail) | `message_post` with `message_type=comment`, internal subtype |
 | `timesheet.log` | One timesheet entry (project, optional task, hours ≤ 24, date, description) for the caller's own employee record; Odoo picks the employee, it cannot be set | `create` |
+| `timesheet.log_many` | 1–25 timesheet entries behind ONE preview and ONE approval. Odoo creates them in a single call, so they all succeed or none are written. Same per-entry checks and warnings (duplicates, old/future dates, > 12 h) and the same employee rule as `timesheet.log` | `create` |
 
 By default hours go to the MCP user's own employee. If the person's main Odoo login is a different user, an operator can set `ODOO_MCP_TIMESHEET_AS='{"mcp.lawrence": "main.login"}'`: `timesheet.log` then logs to that login's employee (the preview names the employee) and `find_timesheets(mine_only)` reads it. The model cannot choose the employee, and Odoo still decides whether the MCP user may write that employee's timesheets, so the MCP user needs the **Timesheets: User: all timesheets** group (not an administrator group).
 | `sale_order.create_quotation` | Draft quotation with lines | `create` |

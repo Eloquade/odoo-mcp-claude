@@ -2488,14 +2488,36 @@
           "title": "TaskUpdate",
           "type": "object"
         },
-        "TimesheetLog": {
+        "TimesheetBatch": {
           "additionalProperties": false,
+          "description": "Several timesheet entries behind ONE preview and ONE approval; Odoo creates them in a single transaction (all or none).",
           "properties": {
             "op": {
-              "const": "timesheet.log",
+              "const": "timesheet.log_many",
               "title": "Op",
               "type": "string"
             },
+            "entries": {
+              "description": "1-25 entries.",
+              "items": {
+                "$ref": "#/$defs/TimesheetEntry"
+              },
+              "maxItems": 25,
+              "minItems": 1,
+              "title": "Entries",
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "entries"
+          ],
+          "title": "TimesheetBatch",
+          "type": "object"
+        },
+        "TimesheetEntry": {
+          "additionalProperties": false,
+          "properties": {
             "project_id": {
               "minimum": 1,
               "title": "Project Id",
@@ -2545,10 +2567,74 @@
             }
           },
           "required": [
-            "op",
             "project_id",
             "hours",
             "description"
+          ],
+          "title": "TimesheetEntry",
+          "type": "object"
+        },
+        "TimesheetLog": {
+          "additionalProperties": false,
+          "properties": {
+            "project_id": {
+              "minimum": 1,
+              "title": "Project Id",
+              "type": "integer"
+            },
+            "task_id": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Optional; must belong to the project.",
+              "title": "Task Id"
+            },
+            "hours": {
+              "description": "Hours worked, e.g. 1.5 for ninety minutes.",
+              "exclusiveMinimum": 0,
+              "maximum": 24,
+              "title": "Hours",
+              "type": "number"
+            },
+            "date": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Day worked (YYYY-MM-DD). Omit for today.",
+              "title": "Date"
+            },
+            "description": {
+              "description": "What was done. Plain text.",
+              "maxLength": 500,
+              "minLength": 1,
+              "title": "Description",
+              "type": "string"
+            },
+            "op": {
+              "const": "timesheet.log",
+              "title": "Op",
+              "type": "string"
+            }
+          },
+          "required": [
+            "project_id",
+            "hours",
+            "description",
+            "op"
           ],
           "title": "TimesheetLog",
           "type": "object"
@@ -2566,7 +2652,8 @@
               "sale_order.confirm": "#/$defs/OrderConfirm",
               "sale_order.create_quotation": "#/$defs/QuotationCreate",
               "task.update": "#/$defs/TaskUpdate",
-              "timesheet.log": "#/$defs/TimesheetLog"
+              "timesheet.log": "#/$defs/TimesheetLog",
+              "timesheet.log_many": "#/$defs/TimesheetBatch"
             },
             "propertyName": "op"
           },
@@ -2591,6 +2678,9 @@
             },
             {
               "$ref": "#/$defs/TimesheetLog"
+            },
+            {
+              "$ref": "#/$defs/TimesheetBatch"
             },
             {
               "$ref": "#/$defs/QuotationCreate"

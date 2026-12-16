@@ -204,6 +204,10 @@ class OdooBackend(ABC):
     async def create(self, model: str, values: dict[str, Any]) -> int: ...
 
     @abstractmethod
+    async def create_many(self, model: str, values_list: list[dict[str, Any]]) -> list[int]:
+        """Create several records in ONE call, hence one Odoo transaction: all of them or none."""
+
+    @abstractmethod
     async def write(self, model: str, ids: list[int], values: dict[str, Any]) -> bool: ...
 
     @abstractmethod

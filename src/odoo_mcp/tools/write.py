@@ -196,8 +196,7 @@ class NoteLog(_Op):
         return clean_text(v, 2000)
 
 
-class TimesheetLog(_Op):
-    op: Literal["timesheet.log"]
+class TimesheetEntry(_Op):
     project_id: Annotated[int, Field(ge=1)]
     task_id: Annotated[int | None, Field(ge=1, description="Optional; must belong to the project.")] = None
     hours: Annotated[float, Field(gt=0, le=24, description="Hours worked, e.g. 1.5 for ninety minutes.")]
@@ -208,6 +207,17 @@ class TimesheetLog(_Op):
     @classmethod
     def _description(cls, v: str) -> str:
         return _s(clean_text(v, 500), 500) or ""          # structured text field: no markup
+
+
+class TimesheetLog(TimesheetEntry):
+    op: Literal["timesheet.log"]
+
+
+class TimesheetBatch(_Op):
+    """Several timesheet entries behind ONE preview and ONE approval; Odoo creates them in a single transaction (all or none)."""
+
+    op: Literal["timesheet.log_many"]
+    entries: Annotated[list[TimesheetEntry], Field(min_length=1, max_length=25, description="1-25 entries.")]
 
 
 class QuoteLine(_Op):
@@ -234,7 +244,7 @@ class OrderConfirm(_Op):
 
 
 Change = Annotated[
-    Union[PartnerCreate, PartnerUpdate, LeadCreate, LeadUpdate, TaskUpdate, NoteLog, TimesheetLog, QuotationCreate, OrderConfirm],
+    Union[PartnerCreate, PartnerUpdate, LeadCreate, LeadUpdate, TaskUpdate, NoteLog, TimesheetLog, TimesheetBatch, QuotationCreate, OrderConfirm],
     Field(discriminator="op"),
 ]
 _ADAPTER = None  # built lazily (TypeAdapter import cost)
@@ -283,10 +293,11 @@ class ApplyResult(BaseModel):
 class _Plan(BaseModel):
     """Result of dry-run planning: everything apply needs, nothing else."""
 
-    kind: Literal["create", "write", "call", "post"]
+    kind: Literal["create", "create_many", "write", "call", "post"]
     model: str
     ids: list[int] = []
     values: dict[str, Any] = {}
+    values_list: list[dict[str, Any]] = []
     method: str | None = None
     kwargs: dict[str, Any] = {}
     target: str
@@ -436,45 +447,75 @@ def register_write_tools(mcp: MCPServer, rt: Runtime) -> None:
                          target=f"{ch.model} #{ch.res_id} ({rec['display_name']})", summary="Log an internal note (no e-mail is sent)",
                          diff=[DiffLine(field="internal note", new=ch.body)])
 
-        if isinstance(ch, TimesheetLog):
+        if isinstance(ch, (TimesheetLog, TimesheetBatch)):
             await _require_acl(cc, "account.analytic.line", "create")
-            try:
-                prj = (await b.read("project.project", [ch.project_id], ["id", "display_name", "allow_timesheets"]) or [None])[0]
-            except OdooError:
-                raise ToolError("Timesheets do not appear to be enabled in this Odoo (the Timesheets app is missing).") from None
-            if not prj:
-                raise ToolError(f"Project #{ch.project_id} was not found or you do not have access to it.")
-            if not prj.get("allow_timesheets"):
-                raise ToolError(f"Project '{prj['display_name']}' does not allow timesheets.")
-            vals: dict[str, Any] = {"project_id": ch.project_id, "unit_amount": ch.hours, "name": ch.description}
             emp = await configured_employee(cc)
-            if emp:
-                vals["employee_id"] = emp["id"]
-            diff = [DiffLine(field="project", new=prj["display_name"])]
-            if ch.task_id:
-                tsk = (await b.read("project.task", [ch.task_id], ["id", "display_name", "project_id"]) or [None])[0]
-                if not tsk:
-                    raise ToolError(f"Task #{ch.task_id} was not found or you do not have access to it.")
-                if not tsk.get("project_id") or tsk["project_id"][0] != ch.project_id:
-                    raise ToolError(f"Task '{tsk['display_name']}' does not belong to project '{prj['display_name']}'.")
-                vals["task_id"] = ch.task_id
-                diff.append(DiffLine(field="task", new=tsk["display_name"]))
-            warn: list[str] = []
+            batch = isinstance(ch, TimesheetBatch)
+            entries = ch.entries if batch else [ch]
+            projects: dict[int, dict] = {}
+            tasks: dict[int, dict] = {}
             today = date_type.today()
-            if ch.date:
-                vals["date"] = str(ch.date)
-                if (today - ch.date).days > 31:
-                    warn.append(f"The date {ch.date} is more than a month in the past.")
-                if ch.date > today:
-                    warn.append(f"The date {ch.date} is in the future.")
-            if ch.hours > 12:
-                warn.append(f"{ch.hours:g} hours in one entry is unusually long.")
-            diff += [DiffLine(field="date", new=str(ch.date) if ch.date else "today"), DiffLine(field="hours", new=f"{ch.hours:g}"),
-                     DiffLine(field="description", new=ch.description),
-                     DiffLine(field="employee", new=(f"{emp['name']} (this connection logs to {emp['login']}'s timesheet)" if emp
-                                                     else "you (Odoo uses your own employee record)"))]
-            return _Plan(kind="create", model="account.analytic.line", values=vals, target=f"new timesheet entry on '{prj['display_name']}'",
-                         summary=f"Log {ch.hours:g} h on '{prj['display_name']}'", diff=diff, warnings=warn)
+            all_vals: list[dict[str, Any]] = []
+            diff: list[DiffLine] = []
+            warn: list[str] = []
+            seen: set[tuple] = set()
+            for n, e in enumerate(entries, 1):
+                tag = f"Entry {n}: " if batch else ""
+                if e.project_id not in projects:
+                    try:
+                        projects[e.project_id] = (await b.read("project.project", [e.project_id], ["id", "display_name", "allow_timesheets"]) or [None])[0]
+                    except OdooError:
+                        raise ToolError("Timesheets do not appear to be enabled in this Odoo (the Timesheets app is missing).") from None
+                prj = projects[e.project_id]
+                if not prj:
+                    raise ToolError(f"{tag}Project #{e.project_id} was not found or you do not have access to it.")
+                if not prj.get("allow_timesheets"):
+                    raise ToolError(f"{tag}Project '{prj['display_name']}' does not allow timesheets.")
+                vals: dict[str, Any] = {"project_id": e.project_id, "unit_amount": e.hours, "name": e.description}
+                if emp:
+                    vals["employee_id"] = emp["id"]
+                tsk = None
+                if e.task_id:
+                    if e.task_id not in tasks:
+                        tasks[e.task_id] = (await b.read("project.task", [e.task_id], ["id", "display_name", "project_id"]) or [None])[0]
+                    tsk = tasks[e.task_id]
+                    if not tsk:
+                        raise ToolError(f"{tag}Task #{e.task_id} was not found or you do not have access to it.")
+                    if not tsk.get("project_id") or tsk["project_id"][0] != e.project_id:
+                        raise ToolError(f"{tag}Task '{tsk['display_name']}' does not belong to project '{prj['display_name']}'.")
+                    vals["task_id"] = e.task_id
+                if e.date:
+                    vals["date"] = str(e.date)
+                    if (today - e.date).days > 31:
+                        warn.append(f"{tag}The date {e.date} is more than a month in the past.")
+                    if e.date > today:
+                        warn.append(f"{tag}The date {e.date} is in the future.")
+                if e.hours > 12:
+                    warn.append(f"{tag}{e.hours:g} hours in one entry is unusually long.")
+                key = (e.project_id, e.task_id, str(e.date), e.description)
+                if key in seen:
+                    warn.append(f"{tag}Looks like a duplicate of an earlier entry in this batch.")
+                seen.add(key)
+                all_vals.append(vals)
+                day = str(e.date) if e.date else "today"
+                if batch:
+                    where = prj["display_name"] + (f" / {tsk['display_name']}" if tsk else "")
+                    diff.append(DiffLine(field=f"{n}. {day}", new=f"{e.hours:g} h on {where}: {e.description}"))
+                else:
+                    diff = [DiffLine(field="project", new=prj["display_name"])]
+                    if tsk:
+                        diff.append(DiffLine(field="task", new=tsk["display_name"]))
+                    diff += [DiffLine(field="date", new=day), DiffLine(field="hours", new=f"{e.hours:g}"), DiffLine(field="description", new=e.description)]
+            who = (f"{emp['name']} (this connection logs to {emp['login']}'s timesheet)" if emp else "you (Odoo uses your own employee record)")
+            diff.append(DiffLine(field="employee", new=who))
+            if not batch:
+                prj = projects[ch.project_id]
+                return _Plan(kind="create", model="account.analytic.line", values=all_vals[0], target=f"new timesheet entry on '{prj['display_name']}'",
+                             summary=f"Log {ch.hours:g} h on '{prj['display_name']}'", diff=diff, warnings=warn)
+            total = sum(e.hours for e in entries)
+            diff.append(DiffLine(field="total", new=f"{total:g} h in {len(entries)} entries"))
+            return _Plan(kind="create_many", model="account.analytic.line", values_list=all_vals, target=f"{len(entries)} new timesheet entries",
+                         summary=f"Log {total:g} h across {len(entries)} timesheet entries (one approval)", diff=diff, warnings=warn)
 
         if isinstance(ch, QuotationCreate):
             await _require_acl(cc, "sale.order", "create")
@@ -614,6 +655,10 @@ def register_write_tools(mcp: MCPServer, rt: Runtime) -> None:
                 if fresh.kind == "create":
                     new_id = await cc.backend.create(fresh.model, fresh.values)
                     rec_id, msg = new_id, f"Created {fresh.model} #{new_id}."
+                elif fresh.kind == "create_many":
+                    ids = await cc.backend.create_many(fresh.model, fresh.values_list)
+                    rec_id, msg = ids[0], f"Created {len(ids)} {fresh.model} records ({', '.join('#' + str(i) for i in ids)})."
+                    cc.audit["record_ids"] = ids
                 elif fresh.kind == "write":
                     await cc.backend.write(fresh.model, fresh.ids, fresh.values)
                     rec_id, msg = fresh.ids[0], f"Updated {fresh.target}."

@@ -533,3 +533,100 @@ async def test_task_update_is_refused_if_the_task_changed_after_the_preview(serv
     r = await apply(server, tok, j["change_token"], elicit=approve())
     assert r.is_error is True or tool_json(r).get("applied") is not True
     assert _task_row(task_reset)[0] == "01_in_progress"
+
+
+# --------------------------------------------------------------------------- timesheet.log_many (one approval, many entries)
+def _batch(seed, n=3, **extra):
+    return {"op": "timesheet.log_many", "entries": [
+        {"project_id": seed["ids"]["project"], "task_id": seed["ids"]["task_a"], "hours": 1 + i * 0.5, "date": f"2031-04-0{i + 1}",
+         "description": f"BATCHTEST entry {i + 1} <b>x</b>"} for i in range(n)], **extra}
+
+
+def _batch_rows():
+    from tests.harness import db_connect
+    with db_connect() as cn, cn.cursor() as cur:
+        cur.execute("SELECT name, unit_amount, date FROM account_analytic_line WHERE name LIKE 'BATCHTEST%' ORDER BY date")
+        return cur.fetchall()
+
+
+@pytest.fixture
+def clean_batch():
+    from tests.harness import db_connect
+    def wipe():
+        with db_connect() as cn, cn.cursor() as cur:
+            cur.execute("DELETE FROM account_analytic_line WHERE name LIKE 'BATCHTEST%'")
+            cn.commit()
+    wipe()
+    yield
+    wipe()
+
+
+async def test_many_timesheet_entries_need_exactly_one_approval(server, seed, clean_batch):
+    tok = login_tokens(server, seed, "mcp.pm")
+    asked = []
+    j = tool_json(await propose(server, tok, _batch(seed)))
+    assert _batch_rows() == []                                              # the preview wrote nothing
+    assert len([d for d in j["diff"] if d["field"][0].isdigit()]) == 3 and any(d["field"] == "total" and d["new"].startswith("4.5 h in 3") for d in j["diff"])
+    r = tool_json(await apply(server, tok, j["change_token"], elicit=approve(asked)))
+    assert r["applied"] is True and "3" in r["message"]
+    assert len(asked) == 1                                                  # ONE approval prompt for all three entries
+    rows = _batch_rows()
+    assert [x[1] for x in rows] == [1.0, 1.5, 2.0] and "<b>" not in rows[0][0]
+
+
+async def test_backend_create_many_is_all_or_nothing(seed, clean_batch):
+    """The adapter creates the whole list in ONE Odoo call, so one refused entry leaves nothing behind (both backends)."""
+    from odoo_mcp.odoo import BackendFactory, Credential
+    from odoo_mcp.odoo.base import OdooError
+    from tests.harness import BACKEND, DBNAME, ODOO_PORT
+    f = BackendFactory(backend=BACKEND, base_url=f"http://127.0.0.1:{ODOO_PORT}", db=DBNAME)
+    try:
+        be = f.for_credential(Credential("mcp.pm", seed["keys"]["mcp.pm"]))
+        good = {"project_id": seed["ids"]["project"], "unit_amount": 1.0, "name": "BATCHTEST ok"}
+        bad = {"project_id": 99999999, "unit_amount": 1.0, "name": "BATCHTEST bad"}
+        with pytest.raises(OdooError):
+            await be.create_many("account.analytic.line", [good, bad])
+        assert _batch_rows() == []                                                 # the good one was rolled back too
+        ids = await be.create_many("account.analytic.line", [good, {**good, "name": "BATCHTEST ok 2"}])
+        assert len(ids) == 2 and len(_batch_rows()) == 2
+    finally:
+        await f.aclose()
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda b, s: b.update(entries=[]),                                                 # empty
+    lambda b, s: b.update(entries=b["entries"] * 9),                                   # 27 entries > 25
+    lambda b, s: b["entries"][1].update(hours=0),                                      # one bad entry rejects the whole batch
+    lambda b, s: b["entries"][1].update(employee_id=3),                                # the model cannot choose an employee
+    lambda b, s: b["entries"][2].update(project_id=999999),
+    lambda b, s: b["entries"][0].update(task_id=s["ids"]["task_inj"] + 9999),
+])
+async def test_batch_rejections_write_nothing(server, seed, clean_batch, mutate):
+    tok = login_tokens(server, seed, "mcp.pm")
+    b = _batch(seed)
+    mutate(b, seed)
+    before = snapshot()
+    r = await propose(server, tok, b)
+    assert r.is_error is True and "Traceback" not in tool_text(r)
+    assert before == snapshot()
+
+
+async def test_batch_warns_about_duplicates_and_odd_dates(server, seed, clean_batch):
+    tok = login_tokens(server, seed, "mcp.pm")
+    b = _batch(seed, n=1)
+    b["entries"].append(dict(b["entries"][0]))                                         # exact duplicate
+    b["entries"].append({"project_id": seed["ids"]["project"], "hours": 14, "date": "2001-01-01", "description": "old and long"})
+    j = tool_json(await propose(server, tok, b))
+    w = " ".join(j["warnings"])
+    assert "duplicate" in w and "more than a month" in w and "unusually long" in w
+
+
+async def test_batch_goes_to_the_configured_employee_too(redirected, seed, clean_batch):
+    tok = login_tokens(redirected, seed, "mcp.ts")
+    j = tool_json(await propose(redirected, tok, _batch(seed, n=2)))
+    assert any(d["field"] == "employee" and "Joe Regular" in d["new"] for d in j["diff"])
+    assert tool_json(await apply(redirected, tok, j["change_token"], elicit=approve()))["applied"] is True
+    from tests.harness import db_connect
+    with db_connect() as cn, cn.cursor() as cur:
+        cur.execute("SELECT DISTINCT e.name FROM account_analytic_line l JOIN hr_employee e ON e.id=l.employee_id WHERE l.name LIKE 'BATCHTEST%'")
+        assert cur.fetchall() == [("Joe Regular",)]
